@@ -3,3 +3,5 @@
 
 config PLAT_AGILEX5
 	bool "agilex5"
+	select ARCH_ARMV8
+	select SMMU_V3

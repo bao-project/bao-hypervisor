@@ -3,3 +3,4 @@
 
 config PLAT_RK3588_AD_C58
 	bool "rk3588-ad-c58"
+	select ARCH_ARMV8
