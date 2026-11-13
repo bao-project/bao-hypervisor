@@ -6,6 +6,7 @@
 #include <bao.h>
 #include <cpu.h>
 #include <arch/sbi.h>
+#include <arch/csrs.h>
 #include <platform.h>
 
 cpuid_t CPU_MASTER __attribute__((section(".datanocopy")));
@@ -44,4 +45,15 @@ void cpu_arch_powerdown(void)
     __asm__ volatile("mv sp, %0\n\r"
                      "j cpu_powerdown_wakeup\n\r" ::"r"(&cpu()->stack[STACK_SIZE]));
     ERROR("returned from powerdown wake up\n");
+}
+
+_Noreturn void cpu_arch_halt(void)
+{
+    /* WFI ends on an interrupt pending and enabled in sie or hie even with sstatus.SIE clear. */
+    csrs_sie_write(0);
+    csrs_hie_write(0);
+
+    while (true) {
+        __asm__ volatile("wfi" ::: "memory");
+    }
 }
