@@ -213,9 +213,15 @@ static void vm_init_dev(struct vm* vm, const struct vm_config* vm_config)
 
         if (DEFINED(MMIO_SLAVE_SIDE_PROT)) {
             vm_arch_allow_mmio_access(vm, dev);
-        } else if (dev->va != INVALID_VA) {
-            size_t n = ALIGN(dev->size, PAGE_SIZE) / PAGE_SIZE;
-            mem_alloc_map_dev(&vm->as, SEC_VM_ANY, (vaddr_t)dev->va, dev->pa, n);
+        } else if (dev->va != INVALID_VA && dev->size != 0) {
+            if (!IS_ALIGNED(dev->va, PAGE_SIZE) || !IS_ALIGNED(dev->pa, PAGE_SIZE) ||
+                !IS_ALIGNED(dev->size, PAGE_SIZE)) {
+                ERROR("vm %lu device %zu is not page aligned\n", vm->id, i);
+            }
+            if (mem_alloc_map_dev(&vm->as, SEC_VM_ANY, (vaddr_t)dev->va, dev->pa,
+                    dev->size / PAGE_SIZE) == INVALID_VA) {
+                ERROR("Failed to map vm %lu device %zu\n", vm->id, i);
+            }
         }
 
         for (size_t j = 0; j < dev->interrupt_num; j++) {
