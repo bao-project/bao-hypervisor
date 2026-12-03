@@ -93,11 +93,8 @@ _reset_handler:
     /**
     * The previous boot stage should pass the following arguments:
     *      a0 -> hart id
-    *      a1 -> config binary load addr
     * The following registers are reserved to be passed to init function as arguments:
     *      a0 -> hart id
-    *      a1 -> contains image base load address
-    *      a2 -> config binary load address (originally passed in a1)
     *
     * The remaining code must use t0-t6 as scratchpad registers in the main flow and s0-s5 in
     * auxiliary routines. s6-s11 are used to hold constants a3-a7 are used as arguments and return
@@ -106,7 +103,6 @@ _reset_handler:
 
 .option norelax
 
-    mv      a2, a1
     la      a1, _image_start
 
     la      a3, img_addr
