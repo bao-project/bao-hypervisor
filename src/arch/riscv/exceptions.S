@@ -57,9 +57,22 @@
     csrr    t0, sepc
     STORE   t0, VCPU_REGS_SEPC_OFF(sp)
 
+    /*
+     * Preserve the saved stack pointer for HS-mode traps
+     * so that the handler does not overwrite existing stack frames.
+     * Guest traps still switch to the top of the CPU stack.
+     * hstatus.SPV is bit 7.
+     */
+    csrr    t0, CSR_HSTATUS
+    andi    t0, t0, (1 << 7)
+    bnez    t0, 8f
+    LOAD    sp, VCPU_XREG_OFFSET(2)(sp)
+    j       9f
+8:
     li      sp, BAO_CPU_BASE
     li      t0, (CPU_STACK_OFF + CPU_STACK_SIZE)
     add     sp, sp, t0
+9:
 
     .option push
     .option norelax
