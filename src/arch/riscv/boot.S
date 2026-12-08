@@ -3,6 +3,7 @@
  * Copyright (c) Bao Project and Contributors. All rights reserved.
  */
 
+#include <asm.h>
 #include <arch/bao.h>
 #include <arch/csrs.h>
 #include <arch/page_table.h>
@@ -86,9 +87,8 @@ _barrier: DEFINE_WORD 0
  * _reset_handler in this section.
  */
  .section ".boot", "ax"
-.globl _reset_handler
 
-_reset_handler:
+FUNC(_reset_handler)
 
     /**
     * The previous boot stage should pass the following arguments:
@@ -335,7 +335,9 @@ wait_for_bsp_2:
     j   init
 
 	/* This point should never be reached */
-	j	.	
+	j	.
+
+ENDFUNC(_reset_handler)
 
 clear:
     sb  zero, 0(a3)
