@@ -19,6 +19,7 @@ struct ipc {
 
 struct vm_config;
 
+long ipc_notify_send(size_t ipc_id,size_t ipc_event);
 long int ipc_hypercall(void);
 void ipc_init(void);
 

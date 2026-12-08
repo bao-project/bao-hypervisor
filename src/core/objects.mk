@@ -16,3 +16,9 @@ core-objs-y+=hypercall.o
 core-objs-y+=shmem.o
 core-objs-y+=remio.o
 core-objs-y+=platform.o
+
+core-objs-y+=r8_smp.o
+
+core-objs-y+=r19_guest.o
+
+core-objs-y+=r21_isolation.o

@@ -72,7 +72,12 @@ static void vm_map_mem_region(struct vm* vm, struct vm_mem_region* reg)
         pa_ptr = NULL;
     }
 
-    vaddr_t va = mem_alloc_map(&vm->as, SEC_VM_ANY, pa_ptr, (vaddr_t)reg->base, n, PTE_VM_FLAGS);
+    mem_flags_t flags=PTE_VM_FLAGS;
+    /* R17 shared vrings and DMA alias: Normal Noncacheable, Inner Shareable. */
+    if(reg->size==0x10000 && (reg->base==0xf0010000UL || reg->base==0x47ff0000UL))
+        flags=(flags & ~((0xfUL<<PTE_MEMATTR_OFF)|PTE_SH_MSK)) |
+            PTE_MEMATTR_NRML_ONC | PTE_MEMATTR_NRML_INC | PTE_SH_IS;
+    vaddr_t va = mem_alloc_map(&vm->as, SEC_VM_ANY, pa_ptr, (vaddr_t)reg->base, n, flags);
     if (va != (vaddr_t)reg->base) {
         ERROR("failed to allocate vm's region at 0x%lx\n", (unsigned long)reg->base);
     }
@@ -225,6 +230,10 @@ static void vm_init_dev(struct vm* vm, const struct vm_config* vm_config)
         }
     }
 
+}
+
+static void vm_init_iommu(struct vm* vm, const struct vm_config* vm_config)
+{
     if (io_vm_init(vm, vm_config)) {
         for (size_t i = 0; i < vm_config->platform.dev_num; i++) {
             struct vm_dev_region* dev = &vm_config->platform.devs[i];
@@ -343,6 +352,7 @@ struct vm* vm_init(struct vm_allocation* vm_alloc, struct cpu_synctoken* vm_init
         vm_init_dev(vm, vm_config);
         vm_init_ipc(vm, vm_config);
         vm_init_remio(vm, vm_config);
+        vm_init_iommu(vm, vm_config);
     }
 
     cpu_sync_and_clear_msgs(&vm->sync);

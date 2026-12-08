@@ -9,6 +9,66 @@
 #include <mem.h>
 #include <config.h>
 
+#if (SMMU_VERSION == 3)
+
+bool iommu_arch_init(void)
+{
+    if (cpu_is_master() && platform.arch.smmu.base) {
+        smmuv3_init();
+        return true;
+    }
+
+    return false;
+}
+
+/* Install a stage-2-only STE for every stream id covered by {mask, id}. */
+static bool iommu_vm_arch_add(struct vm* vm, streamid_t mask, streamid_t id)
+{
+    paddr_t rootpt;
+    if (!mem_translate(&cpu()->as, (vaddr_t)vm->as.pt.root, &rootpt)) {
+        return false;
+    }
+    smmuv3_sync_stage2(&vm->as.pt);
+
+    /*
+     * A zero mask is the common case (a single device). A non-zero mask means
+     * "every stream id that matches id under this mask". SMMUv3 has a flat
+     * stream table (no stream-match registers), so we materialise one STE per
+     * id. Walk only the submasks: a sparse mask such as 0x100 covers two ids,
+     * and counting 0..mask would bind those two ids many times over.
+     */
+    streamid_t base = id & (streamid_t)~mask;
+    streamid_t sub = 0;
+    do {
+        streamid_t sid = base | sub;
+        if (!smmuv3_write_ste_s2(sid, rootpt, (uint16_t)vm->id)) {
+            return false;
+        }
+        sub = (sub - mask) & mask;
+    } while (sub != 0);
+
+    return true;
+}
+
+bool iommu_arch_vm_add_device(struct vm* vm, streamid_t id)
+{
+    return iommu_vm_arch_add(vm, 0, id);
+}
+
+bool iommu_arch_vm_init(struct vm* vm, const struct vm_config* vm_config)
+{
+    for (size_t i = 0; i < vm_config->platform.arch.smmu.group_num; i++) {
+        const struct smmu_group* group = &vm_config->platform.arch.smmu.groups[i];
+        if (!iommu_vm_arch_add(vm, group->mask, group->id)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+#else  /* SMMU_VERSION != 3 -> SMMUv2 */
+
 bool iommu_arch_init(void)
 {
     if (cpu_is_master() && platform.arch.smmu.base) {
@@ -86,3 +146,5 @@ bool iommu_arch_vm_init(struct vm* vm, const struct vm_config* vm_config)
 
     return true;
 }
+
+#endif /* SMMU_VERSION */

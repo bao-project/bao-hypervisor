@@ -9,6 +9,83 @@
 #include <config_defs.h>
 #include <platform_defs.h>
 
+/*
+ * AD-C58 CPU0 EARLY EL2 UART TRACE, PACED, BUILD-ONLY.
+ * UART2=0xFEB50000, reg-io-width=4, LSR=offset 0x14, THRE=bit 5.
+ * Poll THRE for AT MOST 16384 iterations before each byte, then either
+ * write a marker or skip it. No unbounded UART waiting is introduced.
+ * x13-x15 are scratch; x0-x12 and x16-x30 are preserved by this macro.
+ * Only instrument before MMU translation changes; MMIO still needs a
+ * working UART clock/pinmux. Any absence of markers is inconclusive.
+ */
+.macro RK3588_CPU0_PROGRESS_ASCII code
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    mrs x15, MPIDR_EL1
+    and x15, x15, #0xffffff
+    cbz x15, .Lrk_uart_core\@
+    cmp x15, #0x300
+    b.ne .Lr8_trace_skip\@
+.Lrk_uart_core\@:
+    movz x14, #0
+    movk x14, #0xfeb5, lsl #16
+    movz w13, #16384
+.Lrk_uart_wait\@:
+    ldr w15, [x14, #0x14]
+    tst w15, #0x20
+    b.ne .Lrk_uart_tx\@
+    subs w13, w13, #1
+    b.ne .Lrk_uart_wait\@
+    b .Lrk_uart_end\@
+.Lrk_uart_tx\@:
+    mrs x15, MPIDR_EL1
+    tst x15, #0x300
+    movz w15, #\code
+    b.eq .Lrk_uart_emit\@
+    orr w15, w15, #0x20
+.Lrk_uart_emit\@:
+    str w15, [x14]
+    dsb sy
+.Lrk_uart_end\@:
+.Lr8_trace_skip\@:
+#endif
+.endm
+
+
+/* After G/H/I, mark the high-VA handoff and stack/BSS phase via the
+ * intentionally temporary UART2 VA alias built by the MMU diagnostic.
+ * Only scratch x13/x14/x15; wait bounded to 16384 iterations.
+ * No GPIO, no flash, no PSCI and no VM operation is performed. */
+.macro RK3588_CPU0_POSTMMU_ASCII code
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    mrs x15, MPIDR_EL1
+    and x15, x15, #0xffffff
+    cbz x15, .Lrk_post_core\@
+    cmp x15, #0x300
+    b.ne .Lr8_trace_skip\@
+.Lrk_post_core\@:
+    ldr x14, =(BAO_VAS_BASE + 0x350000)
+    movz w13, #16384
+.Lrk_postwait\@:
+    ldr w15, [x14, #0x14]
+    tst w15, #0x20
+    b.ne .Lrk_posttx\@
+    subs w13, w13, #1
+    b.ne .Lrk_postwait\@
+    b .Lrk_postdone\@
+.Lrk_posttx\@:
+    mrs x15, MPIDR_EL1
+    tst x15, #0x300
+    movz w15, #\code
+    b.eq .Lrk_post_emit\@
+    orr w15, w15, #0x20
+.Lrk_post_emit\@:
+    str w15, [x14]
+    dsb sy
+.Lrk_postdone\@:
+.Lr8_trace_skip\@:
+#endif
+.endm
+
 .data
 .align 3
 /**
@@ -27,13 +104,39 @@ _boot_barrier: .8byte 0
 .globl _el2_entry
 _el2_entry:
 _reset_handler:
+    /* U-Boot CONFIG_IRQ=y calls enable_interrupts() before the prompt.
+     * Its "go" command does not mask DAIF. Mask Debug, SError, IRQ and FIQ
+     * before replacing VBAR_EL2, stacks, or translation state. Keep them
+     * masked throughout this pre-GIC CPU0 smoke test. */
+    msr daifset, #0xf
+    isb
 
-	/**
-	 * TODO: before anything...
-	 * perform sanity checks on ID registers to ensure support for VE and TZ, 4K granule and
-	 * possibly other needed features. Also, check current exception level. Act accordingly.
-	 * However, we expect to be running at EL2 at this point.
-	 */
+    /* The payload is an EL2 hypervisor. Check CurrentEL before touching
+     * EL2-only registers. If U-Boot/firmware entered at another EL, emit L
+     * through the still-active physical UART2 and park without changing EL.
+     */
+    mrs x3, CurrentEL
+    cmp x3, #0x8
+    b.eq .Lrk_cpu0_entered_el2
+    RK3588_CPU0_PROGRESS_ASCII 76 /* L: entry was not at EL2 */
+.Lrk_cpu0_wrong_el:
+    wfe
+    b .Lrk_cpu0_wrong_el
+
+.Lrk_cpu0_entered_el2:
+    /* Install the physical vector table before the first MMIO access or
+     * MPIDR lookup. Its early exception path uses physical UART2, which is
+     * mapped by U-Boot before Bao MMU setup and by Bao's temporary identity
+     * map until _enter_vas switches to the high-VA vector table.
+     */
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    adr x3, _hyp_vector_table_early
+#else
+    adr x3, _hyp_vector_table
+#endif
+    msr VBAR_EL2, x3
+    isb
+    RK3588_CPU0_PROGRESS_ASCII 65 /* A: EL2 confirmed, VBAR installed, DAIF masked */
 
 	/**
 	 * Not following any ABI for registers in this boot code.
@@ -48,16 +151,12 @@ _reset_handler:
 	mrs  x0, MPIDR_EL1
 	adrp x1, _image_start
     bl mpidr_to_cpu_id
+    RK3588_CPU0_PROGRESS_ASCII 66 /* B: MPIDR lookup returned; ID range check follows */
 
 	adr x2, img_addr
     str x1, [x2] // store image load address in img_addr
 
-	/*
-	 * Install vector table physical address early, in case exception occurs during this
-	 * initialization.
-	 */
-	adr	x3, _hyp_vector_table
-	msr	VBAR_EL2, x3
+    RK3588_CPU0_PROGRESS_ASCII 67 /* C: MPIDR lookup returned; early vector remains active */
 
 	/**
 	 * Linearize cpu id according to the number of clusters and processors per cluster. We are
@@ -66,31 +165,20 @@ _reset_handler:
 	 * this early in the initialization.
 	 */
 
-	lsr x3, x0, #8
-    and x0, x0, #0xFF
-	and x3, x3, #0xFF
+    /* Sparse table already returned a dense logical CPU ID. */
 
-	adr x4, platform
-	ldr x4, [x4, PLAT_ARCH_OFF+PLAT_ARCH_CLUSTERS_OFF+PLAT_CLUSTERS_CORES_NUM_OFF]
-	ldr x5, =BAO_VAS_BASE
-	sub x4, x4, x5
-	add x4, x4, x1
-	mov x5, xzr
-	mov x7, xzr
-1:
-	cmp x5, x3
-	b.ge	2f
-#if PLAT_CLUSTERS_CORES_NUM_SIZE != 8
-#error "struct platform cluster core_num field type size is not 8"
-#endif
-	ldr w6, [x4]
-	add x4, x4, #PLAT_CLUSTERS_CORES_NUM_SIZE
-	add x5, x5, #1
-	add x7, x7, x6
-	b 	1b
-2:
-	and x0, x0, #0xff
-	add x0, x0, x7
+
+    /* Validate the linearized ID before cpu_init() can dereference cpu_if().
+     * This diagnostic platform enlists only CPU0. If MPIDR lookup failed,
+     * print X and park here instead of reaching a NULL cpu()->interface.
+     */
+    cmp x0, #PLAT_CPU_NUM
+    b.lo .Lrk_cpu_id_valid
+    RK3588_CPU0_PROGRESS_ASCII 88 /* X: mapped CPU ID is outside this platform */
+.Lrk_invalid_cpu_id:
+    wfe
+    b .Lrk_invalid_cpu_id
+.Lrk_cpu_id_valid:
 
 /* Setting x9 should if set !is_cpu_master */
 #if defined(CPU_MASTER_FIXED)
@@ -132,6 +220,7 @@ _set_master_cpu:
 	/* Should we also clean ? */
 	mov x19, x0
 	mov x20, x1
+    RK3588_CPU0_PROGRESS_ASCII 68 /* D: before cache maintenance */
 
 	mov x0, #0
 	bl	boot_cache_invalidate
@@ -142,9 +231,14 @@ _set_master_cpu:
 	mov x0,	x19
 	mov x1,	x20
 
+	dsb sy
 	ic iallu
+	dsb sy
+	isb
+    RK3588_CPU0_PROGRESS_ASCII 69 /* E: after caches + I$ invalidation */
 
 	bl boot_arch_profile_init
+    RK3588_CPU0_POSTMMU_ASCII 74 /* J: virtual return to common boot.S succeeds */
 
 	mov x3, xzr
 	msr CPTR_EL2, x3
@@ -156,7 +250,7 @@ _set_master_cpu:
 	ldr x4, =(CPU_STACK_OFF + CPU_STACK_SIZE)
 	add x3, x3, x4
 	mov SP, x3
-
+    RK3588_CPU0_POSTMMU_ASCII 75 /* K: per-CPU stack pointer initialized */
 
 	/* If this is bsp (cpu 0) boot_clear bss */
 	cbnz x9, 1f
@@ -167,6 +261,7 @@ _set_master_cpu:
 	adr x5, _boot_barrier
 	mov x4, #2
 	stlr x4, [x5]
+    RK3588_CPU0_POSTMMU_ASCII 76 /* L: BSS cleared and boot barrier set */
 
 1:
 	/* wait for bsp to finish boot_clearing bss */
@@ -177,6 +272,7 @@ _set_master_cpu:
 	b.lt 2b
 
 	isb
+    RK3588_CPU0_POSTMMU_ASCII 77 /* M: boot barrier passed, entering C init */
 
 	b init
 
@@ -203,6 +299,7 @@ boot_clear:
 .global boot_cache_invalidate
 boot_cache_invalidate:
 	msr csselr_el1, x0
+	isb
 	mrs x4, ccsidr_el1 // read cache size id.
 	and x1, x4, #0x7
 	add x1, x1, #0x4 // x1 = cache line size.
@@ -271,17 +368,7 @@ mpidr_to_cpu_id:
     mov x0, #0xff
     ret
 found:
-    tbz x7, #24, found_no_mt
-    /* MT == 1: Aff2=cluster, Aff1=core */
-    ubfx x8, x5, #16, #8
-    ubfx x0, x5, #8,  #8
-    orr  x0, x0, x8, lsl #8
-    ret
-found_no_mt:
-    /* MT == 0: Aff1=cluster, Aff0=core */
-    ubfx x8, x5, #8, #8
-    ubfx x0, x5, #0, #8
-    orr  x0, x0, x8, lsl #8
+    mov x0, x6
     ret
 no_table:
     tbz x7, #24, no_mt

@@ -14,6 +14,26 @@
 #include <printk.h>
 #include <util.h>
 
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+static void rk3588_console_mark(char mark)
+{
+    volatile unsigned int* const uart_lsr =
+        (volatile unsigned int*)(unsigned long)(0xfd8000350014ULL);
+    volatile unsigned int* const uart_thr =
+        (volatile unsigned int*)(unsigned long)(0xfd8000350000ULL);
+    for (unsigned int i = 0; i < 16384; i++) {
+        if ((*uart_lsr & 0x20U) != 0U) {
+            *uart_thr = (unsigned int)mark;
+            __asm__ volatile("dsb sy" ::: "memory");
+            break;
+        }
+    }
+}
+#define RK3588_CONSOLE_MARK(x) rk3588_console_mark(x)
+#else
+#define RK3588_CONSOLE_MARK(x) do {} while (0)
+#endif
+
 static volatile bao_uart_t* uart;
 static bool console_ready = false;
 static spinlock_t console_lock = SPINLOCK_INITVAL;
@@ -25,18 +45,23 @@ void console_init(void)
             WARNING("console base must be page aligned\n");
         }
 
+        RK3588_CONSOLE_MARK('b');
         uart = (void*)mem_alloc_map_dev(&cpu()->as, SEC_HYP_GLOBAL, INVALID_VA,
             platform.console.base, NUM_PAGES(sizeof(*uart)));
+        RK3588_CONSOLE_MARK('c');
 
         fence_sync_write();
 
         uart_init(uart);
+        RK3588_CONSOLE_MARK('d');
         uart_enable(uart);
+        RK3588_CONSOLE_MARK('e');
 
         console_ready = true;
     }
 
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
+    RK3588_CONSOLE_MARK('f');
 }
 
 void console_write(const char* buf, size_t n)

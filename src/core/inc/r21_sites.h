@@ -1,0 +1,2 @@
+#define R21_READ_PC 0x2a98UL
+#define R21_WRITE_PC 0x2aa0UL

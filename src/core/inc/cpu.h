@@ -9,6 +9,7 @@
 #include <bao.h>
 #include <arch/cpu.h>
 #include <platform_defs.h>
+#include <r8_smp.h>
 
 #include <spinlock.h>
 #include <mem.h>
@@ -63,6 +64,7 @@ struct cpu {
 
 _Static_assert((STACK_SIZE % SP_ALIGNMENT) == 0, "STACK_SIZE must be a multiple of SP_ALIGNMENT");
 
+bool cpu_try_send_msg(cpuid_t trgtcpu, struct cpu_msg* msg);
 void cpu_send_msg(cpuid_t cpu, struct cpu_msg* msg);
 
 typedef void (*cpu_msg_handler_t)(uint32_t event, uint64_t data);
@@ -111,7 +113,7 @@ static inline void cpu_sync_init(struct cpu_synctoken* token, size_t n)
     token->lock = SPINLOCK_INITVAL;
     token->n = n;
     token->count = 0;
-    token->ready = true;
+    __atomic_store_n(&token->ready, true, __ATOMIC_RELEASE);
 }
 
 static inline void cpu_sync_barrier(struct cpu_synctoken* token)
@@ -120,28 +122,29 @@ static inline void cpu_sync_barrier(struct cpu_synctoken* token)
 
     size_t next_count = 0;
 
-    while (!token->ready) { }
+    while (!__atomic_load_n(&token->ready, __ATOMIC_ACQUIRE)) { r8_wait_poll(); }
 
     spin_lock(&token->lock);
     token->count++;
     next_count = ALIGN(token->count, token->n);
     spin_unlock(&token->lock);
 
-    while (token->count < next_count) { }
+    while (__atomic_load_n(&token->count, __ATOMIC_ACQUIRE) < next_count) { r8_wait_poll(); }
 }
 
 static inline void cpu_sync_and_clear_msgs(struct cpu_synctoken* token)
 {
     size_t next_count = 0;
 
-    while (!token->ready) { }
+    while (!__atomic_load_n(&token->ready, __ATOMIC_ACQUIRE)) { r8_wait_poll(); }
 
     spin_lock(&token->lock);
     token->count++;
     next_count = ALIGN(token->count, token->n);
     spin_unlock(&token->lock);
 
-    while (token->count < next_count) {
+    while (__atomic_load_n(&token->count, __ATOMIC_ACQUIRE) < next_count) {
+        r8_wait_poll();
         if (!cpu()->handling_msgs) {
             cpu_msg_handler();
         }

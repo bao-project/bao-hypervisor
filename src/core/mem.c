@@ -25,6 +25,28 @@ vaddr_t img_addr __attribute__((section(".datanocopy")));
 /* The address where the data section is loaded in memory */
 vaddr_t data_addr __attribute__((section(".datanocopy")));
 
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+static void rk3588_mem_mark(char mark)
+{
+    uint64_t aff;__asm__ volatile("mrs %0,MPIDR_EL1":"=r"(aff));
+    if(aff&0xffffffUL)return;
+    volatile unsigned int* const uart_lsr =
+        (volatile unsigned int*)(unsigned long)(0xfd8000350014ULL);
+    volatile unsigned int* const uart_thr =
+        (volatile unsigned int*)(unsigned long)(0xfd8000350000ULL);
+    for (unsigned int i = 0; i < 16384; i++) {
+        if ((*uart_lsr & 0x20U) != 0U) {
+            *uart_thr = (unsigned int)mark;
+            __asm__ volatile("dsb sy" ::: "memory");
+            break;
+        }
+    }
+}
+#define RK3588_MEM_MARK(x) rk3588_mem_mark(x)
+#else
+#define RK3588_MEM_MARK(x) do {} while (0)
+#endif
+
 static bool pp_bitmap_alloc(size_t pool_num_pages, bitmap_t** bitmap)
 {
     static uint8_t bitmap_pool[PLAT_BITMAP_POOL_SIZE];
@@ -314,6 +336,18 @@ static bool mem_vm_img_in_phys_rgn(struct vm_config* vm_config)
     return img_in_rgn;
 }
 
+/* The build-only null configuration keeps one zeroed vm_config placeholder
+ * because CONFIG_VM_NUM is used to size generated arrays. It is not a Guest.
+ * Do not reserve/check its zero-length image as if it were a configured VM.
+ */
+static bool mem_vm_config_is_empty(const struct vm_config* vm_cfg)
+{
+    const struct vm_platform* p = &vm_cfg->platform;
+    return vm_cfg->entry == 0 && vm_cfg->image.size == 0 &&
+        p->cpu_num == 0 && p->region_num == 0 && p->ipc_num == 0 &&
+        p->dev_num == 0 && p->remio_dev_num == 0;
+}
+
 static bool mem_hyp_image_no_load_reserved;
 
 static void mem_init_reserved(void)
@@ -324,6 +358,9 @@ static void mem_init_reserved(void)
 
     for (size_t i = 0; i < config.vmlist_size; i++) {
         struct vm_config* vm_cfg = &config.vmlist[i];
+        if (mem_vm_config_is_empty(vm_cfg)) {
+            continue;
+        }
 
         // If the vm image is part of a statically allocated region of the same
         // vm, we defer the reservation of this memory to when we reserve the
@@ -340,6 +377,9 @@ static void mem_init_reserved(void)
 
     for (size_t i = 0; i < config.vmlist_size; i++) {
         struct vm_config* vm_cfg = &config.vmlist[i];
+        if (mem_vm_config_is_empty(vm_cfg)) {
+            continue;
+        }
         for (size_t j = 0; j < vm_cfg->platform.region_num; j++) {
             struct vm_mem_region* reg = &vm_cfg->platform.regions[j];
             if (reg->place_phys) {
@@ -366,6 +406,9 @@ static bool mem_check_reserved(void)
 
     for (size_t i = 0; i < config.vmlist_size; i++) {
         struct vm_config* vm_cfg = &config.vmlist[i];
+        if (mem_vm_config_is_empty(vm_cfg)) {
+            continue;
+        }
         if (!vm_cfg->image.reserved) {
             return false;
         }
@@ -373,6 +416,9 @@ static bool mem_check_reserved(void)
 
     for (size_t i = 0; i < config.vmlist_size; i++) {
         struct vm_config* vm_cfg = &config.vmlist[i];
+        if (mem_vm_config_is_empty(vm_cfg)) {
+            continue;
+        }
         for (size_t j = 0; j < vm_cfg->platform.region_num; j++) {
             struct vm_mem_region* reg = &vm_cfg->platform.regions[j];
             if (reg->place_phys) {
@@ -405,6 +451,9 @@ static void mem_reserve_physical_memory(struct page_pool* pool)
 
     for (size_t i = 0; i < config.vmlist_size; i++) {
         struct vm_config* vm_cfg = &config.vmlist[i];
+        if (mem_vm_config_is_empty(vm_cfg)) {
+            continue;
+        }
         size_t n_pg = NUM_PAGES(vm_cfg->image.size);
         struct ppages ppages = mem_ppages_get(vm_cfg->image.load_addr, n_pg);
 
@@ -416,6 +465,9 @@ static void mem_reserve_physical_memory(struct page_pool* pool)
     /* for every vm config */
     for (size_t i = 0; i < config.vmlist_size; i++) {
         struct vm_config* vm_cfg = &config.vmlist[i];
+        if (mem_vm_config_is_empty(vm_cfg)) {
+            continue;
+        }
         /* for every mem region */
         for (size_t j = 0; j < vm_cfg->platform.region_num; j++) {
             struct vm_mem_region* reg = &vm_cfg->platform.regions[j];
@@ -564,28 +616,36 @@ struct ppages mem_alloc_ppages(colormap_t colors, size_t num_pages, bool aligned
 void mem_init(void)
 {
     mem_prot_init();
+    RK3588_MEM_MARK('1');
 
     static struct mem_region* root_mem_region = NULL;
 
     if (cpu_is_master()) {
         cache_enumerate();
+        RK3588_MEM_MARK('2');
 
         if (!mem_setup_root_pool(&root_mem_region)) {
+            RK3588_MEM_MARK('E');
             ERROR("couldn't not initialize root pool\n");
         }
+        RK3588_MEM_MARK('3');
 
         /* Insert root pool in pool list */
         list_init(&page_pool_list);
         list_push(&page_pool_list, &(root_mem_region->page_pool.node));
 
         config_init();
+        RK3588_MEM_MARK('4');
 
         mem_init_reserved();
+        RK3588_MEM_MARK('5');
 
         mem_reserve_physical_memory(&root_mem_region->page_pool);
+        RK3588_MEM_MARK('6');
     }
 
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
+    RK3588_MEM_MARK('7');
 
     if (!all_clrs(config.hyp.colors)) {
         mem_color_hypervisor(img_addr, root_mem_region);
@@ -593,14 +653,19 @@ void mem_init(void)
 
     if (cpu_is_master()) {
         if (!mem_create_ppools(root_mem_region)) {
+            RK3588_MEM_MARK('F');
             ERROR("couldn't create additional page pools\n");
         }
+        RK3588_MEM_MARK('8');
 
         if (!mem_check_reserved()) {
+            RK3588_MEM_MARK('R');
             ERROR("Failed to reserved static allocated memory\n");
         }
+        RK3588_MEM_MARK('9');
     }
 
     /* Wait for master core to initialize memory management */
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
+    RK3588_MEM_MARK('a');
 }

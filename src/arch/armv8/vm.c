@@ -13,9 +13,13 @@ void vm_arch_init(struct vm* vm, const struct vm_config* vm_config)
 {
     vm_arch_profile_init(vm);
 
+#if defined(BAO_STAGE2_NO_IRQ)
+    (void)vm_config;
+#else
     if (vm->master == cpu()->id) {
         vgic_init(vm, &vm_config->platform.arch.gic);
     }
+#endif
     cpu_sync_and_clear_msgs(&vm->sync);
 }
 
@@ -55,7 +59,9 @@ void vcpu_arch_init(struct vcpu* vcpu, struct vm* vm)
     vcpu->arch.psci_ctx.state = vcpu->id == 0 ? ON : OFF;
     vcpu->arch.psci_ctx.lock = SPINLOCK_INITVAL;
 
+#if !defined(BAO_STAGE2_NO_IRQ)
     vgic_cpu_init(vcpu);
+#endif
 }
 
 void vcpu_arch_reset(struct vcpu* vcpu, vaddr_t entry)

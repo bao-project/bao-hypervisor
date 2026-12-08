@@ -4,6 +4,7 @@
  */
 
 #include <interrupts.h>
+#include <r19_guest.h>
 
 #include <cpu.h>
 #include <vm.h>
@@ -19,6 +20,9 @@ _Static_assert(MAX_GUEST_INTERRUPTS <= MAX_INTERRUPT_LINES,
 irq_handler_t interrupt_handlers[MAX_INTERRUPT_HANDLERS];
 
 irqid_t interrupts_ipi_id;
+#if defined(BAO_LINUX_EXTERNAL)
+extern _Noreturn void rk3588_debug_irq_stop(void);
+#endif
 
 void interrupts_cpu_sendipi(cpuid_t target_cpu)
 {
@@ -93,18 +97,27 @@ static inline bool interrupt_assigned(irqid_t int_id)
 
 enum irq_res interrupts_handle(irqid_t int_id)
 {
-    if (interrupts_arch_irq_is_forwardable(int_id) && vm_has_interrupt(cpu()->vcpu->vm, int_id)) {
+    if(int_id==interrupts_ipi_id)r19_ipi_seen();
+    /* The EL2 control timer must work before a vCPU exists and must never
+     * be forwarded to a guest. Dispatch reserved host IRQs first. */
+    if (interrupt_assigned_to_hyp(int_id)) {
+        interrupt_handlers[int_id](int_id);
+        return HANDLED_BY_HYP;
+    }
+    if (cpu()->vcpu != NULL && interrupts_arch_irq_is_forwardable(int_id) &&
+        vm_has_interrupt(cpu()->vcpu->vm, int_id)) {
+        if(int_id==27)r19_guest_irq27();
+        if(int_id==272 && cpu()->id==0 && cpu()->vcpu->vm->id==0)r19_pcie_irq_seen();
         vcpu_inject_hw_irq(cpu()->vcpu, int_id);
 
         return FORWARD_TO_VM;
 
-    } else if (interrupt_assigned_to_hyp(int_id)) {
-        interrupt_handlers[int_id](int_id);
-
-        return HANDLED_BY_HYP;
-
     } else {
+#if defined(BAO_LINUX_EXTERNAL)
+        rk3588_debug_irq_stop();
+#else
         ERROR("received unknown interrupt id = %d\n", int_id);
+#endif
     }
 }
 

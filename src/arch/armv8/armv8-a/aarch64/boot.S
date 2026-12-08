@@ -11,11 +11,39 @@
 
 #define PT_LVLS 4
 
+/* Bounded serial marker over explicitly mapped UART2.
+ * Requires identity VA 0xfeb50000 (G/H), or the temporary high VA
+ * BAO_VAS_BASE+0x350000 (I); preserved registers x0-x12, x16-x30.
+ */
+.macro RK3588_EL2_MARKER code, addr
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    mrs x15, MPIDR_EL1
+    and x15, x15, #0xffffff
+    cbnz x15, .Lr8_marker_skip\@
+    ldr x14, =\addr
+    movz w13, #16384
+.Lrk_mark_wait\@:
+    ldr w15, [x14, #0x14]
+    tst w15, #0x20
+    b.ne .Lrk_mark_tx\@
+    subs w13, w13, #1
+    b.ne .Lrk_mark_wait\@
+    b .Lrk_mark_done\@
+.Lrk_mark_tx\@:
+    movz w15, #\code
+    str w15, [x14]
+    dsb sy
+.Lrk_mark_done\@:
+.Lr8_marker_skip\@:
+#endif
+.endm
+
 .section ".boot", "ax"
 .global boot_arch_profile_init
 boot_arch_profile_init:
 
     mov x20, x30
+    RK3588_EL2_MARKER 49, 0xfeb50000
 
 	/*
      * Register x18 contains the size of the allocated physical memory between the loadable
@@ -26,7 +54,10 @@ boot_arch_profile_init:
 	/* Disable caches and MMU */
 	mrs x3, SCTLR_EL2
 	bic x3, x3, #0x7
+	dsb sy
 	msr SCTLR_EL2, x3
+	isb
+    RK3588_EL2_MARKER 50, 0xfeb50000
 
 	/* Skip initialy global page tables setup if not bsp (boot cpu) */
 	cbnz	x9, wait_for_bsp
@@ -36,13 +67,17 @@ boot_arch_profile_init:
 	add x16, x16, x18
 	add x17, x17, x18
 	bl	boot_clear
+    RK3588_EL2_MARKER 51, 0xfeb50000
 
 	/* Set temporary flat mapping to switch to VAS. */
 
 	adr x4, root_l1_flat_pt
 	add x4, x4, x18
 	PTE_INDEX_ASM x5, x1, 1
-	add x6, x1, #(PTE_HYP_FLAGS | PTE_SUPERPAGE)
+	/* A level-1 block descriptor requires a 1 GiB-aligned output PA,
+	 * even when the receiver image itself is loaded at 0x83800000. */
+	bic x6, x1, #0x3fffffff
+	add x6, x6, #(PTE_HYP_FLAGS | PTE_SUPERPAGE)
 	str x6, [x4, x5]
 
 	/* Set global root mappings for hypervisor image */
@@ -89,6 +124,21 @@ boot_arch_profile_init:
 	add x6, x6, #(PTE_HYP_FLAGS | PTE_PAGE)
 	b 1b
 3:
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    /* Diagnostic-only high VA UART2 mirror (2 MiB device block).
+     * BAO_VAS_BASE + 0x200000..0x3fffff -> PA 0xfea00000..0xfebfffff
+     * so UART2 (0xfeb50000) appears at BAO_VAS_BASE+0x350000.
+     */
+    adr x11, root_l2_pt
+    add x11, x11, x18
+    movz x14, #0
+    movk x14, #0xfea0, lsl #16
+    mov x10, #8                    /* L2 index 1, 8-byte PTE */
+    ldr x12, =(PTE_HYP_DEV_FLAGS | PTE_SUPERPAGE)
+    orr x12, x12, x14
+    str x12, [x11, x10]
+
+#endif
 	adr x5, _boot_barrier
 	mov x4, #1
 	str x4, [x5]
@@ -133,6 +183,31 @@ map_cpu:
 	add x6, x6, #(PTE_HYP_FLAGS | PTE_TABLE)
 	str x6, [x4, x5]
 
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    /* Diagnostic: keep UART2 reachable via an identity-mapped 2 MiB
+     * device page after SCTLR_EL2.M becomes 1. Physical 0xfeb50000: L1=3,
+     * L2=501 (0x1f5); do not map the rest of the 1 GiB MMIO aperture.
+     */
+    movz x14, #0
+    movk x14, #0xfeb5, lsl #16
+    PTE_INDEX_ASM x10, x14, 1
+    adr x11, root_l1_flat_pt
+    add x11, x11, x18
+    adr x12, root_l2_uart_probe_pt
+    add x12, x12, x18
+    ldr x14, =(PTE_HYP_FLAGS | PTE_TABLE)
+    orr x12, x12, x14
+    str x12, [x11, x10]
+    adr x11, root_l2_uart_probe_pt
+    add x11, x11, x18
+    movz x14, #0
+    movk x14, #0xfea0, lsl #16
+    PTE_INDEX_ASM x10, x14, 2
+    ldr x12, =(PTE_HYP_DEV_FLAGS | PTE_SUPERPAGE)
+    orr x12, x12, x14
+    str x12, [x11, x10]
+
+#endif
 	ldr x5, =(PTE_INDEX(0, BAO_VAS_BASE)*8)
 	adr x6, root_l1_pt
 	add x6, x6, x18
@@ -171,6 +246,7 @@ map_cpu:
 	b	1b
 
 setup_cpu:
+    RK3588_EL2_MARKER 52, 0xfeb50000
 
 	/**
 	 * The operation is purposely commented out.  We are assuming monitor code already enabled smp
@@ -179,6 +255,15 @@ setup_cpu:
 
 	/* setup translation configurations */
 	ldr x3, =TCR_EL2_DFLT
+    /* EL2 PS must not exceed ID_AA64MMFR0_EL1.PARange. */
+    mrs x12, ID_AA64MMFR0_EL1
+    and x12, x12, #0xf
+    cmp x12, #5
+    b.ls .Lrk_ps_supported
+    mov x12, #5
+.Lrk_ps_supported:
+    bic x3, x3, #0x70000
+    orr x3, x3, x12, lsl #16
 	msr	TCR_EL2, x3
 
 	/* set hypervisor default memory attributes */
@@ -206,6 +291,48 @@ setup_cpu:
 
 	ldr x5, =_enter_vas
 
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    cbnz x0, .Lr8_skip_F_trace
+    /* F: EL2 page tables assembled. Bounded UART2 THRE poll before MMU
+     * switch; no stack, no permanent wait, may skip if UART is unavailable.
+     * x13-x15 are scratch; other register state is unchanged.
+     */
+    movz x14, #0
+    movk x14, #0xfeb5, lsl #16
+    movz w13, #16384
+.Lrk_uart_F_wait:
+    ldr w15, [x14, #0x14]
+    tst w15, #0x20
+    b.ne .Lrk_uart_F_tx
+    subs w13, w13, #1
+    b.ne .Lrk_uart_F_wait
+    b .Lrk_uart_F_end
+.Lrk_uart_F_tx:
+    movz w15, #70
+    str w15, [x14]
+    dsb sy
+.Lrk_uart_F_end:
+    /* Print hardware PARange nibble as one ASCII digit just after F. */
+    mrs x12, ID_AA64MMFR0_EL1
+    and w12, w12, #0xf
+    add w12, w12, #48
+    movz x14, #0
+    movk x14, #0xfeb5, lsl #16
+    movz w13, #16384
+.Lrk_parange_wait:
+    ldr w15, [x14, #0x14]
+    tst w15, #0x20
+    b.ne .Lrk_parange_tx
+    subs w13, w13, #1
+    b.ne .Lrk_parange_wait
+    b .Lrk_parange_done
+.Lrk_parange_tx:
+    str w12, [x14]
+    dsb sy
+.Lrk_parange_done:
+ .Lr8_skip_F_trace:
+#endif
+    dsb ishst
 	/* Enable MMU and caches */
 	ldr x4, =(SCTLR_RES1 | SCTLR_M | SCTLR_C | SCTLR_I)
 	msr	SCTLR_EL2, x4
@@ -214,13 +341,19 @@ setup_cpu:
 	dsb	nsh
 	isb
 
+    RK3588_EL2_MARKER 71, 0xFEB50000  /* G: MMU enabled, UART2 identity device mapping works */
 	br  x5
 
 _enter_vas:
+    RK3588_EL2_MARKER 72, 0xFEB50000  /* H: high virtual instruction mapping executes */
 
-	/* Install vector table virtual address*/
+	/* Switch from the early physical-UART exception vector to the high-VA
+	 * exception vector before removing the temporary identity map. The high
+	 * vector handler uses the UART alias mapped in BAO_VAS_BASE.
+	 */
 	ldr	x3, =_hyp_vector_table
 	msr	VBAR_EL2, x3
+	isb
 
 	/* Remove temporary mapping - the L1 page holding it leaks */
 	ldr x4, =BAO_CPU_BASE
@@ -231,6 +364,8 @@ _enter_vas:
     tlbi	alle2
 	dsb	nsh
 	isb
+
+    RK3588_EL2_MARKER 73, (BAO_VAS_BASE+0x350000) /* I: identity removed, high VA UART2 persists */
 
     sub x20, x20, x1
     ldr x3, =_image_start

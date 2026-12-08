@@ -209,7 +209,7 @@
  */
 #define MAIR_EL2_DFLT                                                                             \
     (((MAIR_OWBNT | MAIR_ORA | MAIR_OWA | MAIR_IWBNT | MAIR_IRA | MAIR_IWA) << MAIR_ATTR_WIDTH) | \
-        ((MAIR_DEV_nGnRE) << (MAIR_ATTR_WIDTH * 2)))
+        ((MAIR_DEV_nGnRE) << (MAIR_ATTR_WIDTH * 2)) | (0x44UL << (MAIR_ATTR_WIDTH * 3)))
 
 /* PAR -  Physical Address Register */
 

@@ -43,16 +43,16 @@ void cpu_init(cpuid_t cpu_id)
     cpu_sync_barrier(&cpu_glb_sync);
 }
 
-void cpu_send_msg(cpuid_t trgtcpu, struct cpu_msg* msg)
+bool cpu_try_send_msg(cpuid_t trgtcpu,struct cpu_msg* msg)
 {
-    struct cpuif* trgt_if = cpu_if(trgtcpu);
-    bool ok = trgt_if != NULL && circular_queue_push(&trgt_if->msgs, msg);
-    if (ok) {
-        fence_sync_write();
-        interrupts_cpu_sendipi(trgtcpu);
-    } else {
-        WARNING("Can't add message to target cpu (%lu) interface\n", trgtcpu);
-    }
+ if(trgtcpu>=platform.cpu_num)return false;
+ struct cpuif* trgt_if=cpu_if(trgtcpu);
+ if(trgt_if==NULL || !circular_queue_push(&trgt_if->msgs,msg))return false;
+ fence_sync_write();interrupts_cpu_sendipi(trgtcpu);return true;
+}
+void cpu_send_msg(cpuid_t trgtcpu,struct cpu_msg* msg)
+{
+ if(!cpu_try_send_msg(trgtcpu,msg))WARNING("Can't add message to target cpu (%lu) interface\n",trgtcpu);
 }
 
 bool cpu_get_msg(struct cpu_msg* msg)

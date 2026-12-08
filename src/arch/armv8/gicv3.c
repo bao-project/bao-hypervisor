@@ -1,3 +1,4 @@
+#include <r8_smp.h>
 /**
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (c) Bao Project and Contributors. All rights reserved.
@@ -38,29 +39,39 @@ static inline void gicc_init(void)
     sysreg_icc_igrpen1_el1_write(ICC_IGRPEN_EL1_ENB_BIT);
 }
 
+#if !defined(BAO_CPU0_LINUX_LOCAL_GIC) || defined(BAO_R8_SMP)
 static inline void gicr_init(void)
 {
-    gicr[cpu()->id].WAKER &= ~GICR_WAKER_ProcessorSleep_BIT;
-    while (gicr[cpu()->id].WAKER & GICR_WAKER_ChildrenASleep_BIT) { }
+    gicr[r8_gicr_index(cpu()->id)].WAKER &= ~GICR_WAKER_ProcessorSleep_BIT;
+    uint64_t start,now,hz;
+    __asm__ volatile("mrs %0,CNTPCT_EL0\nmrs %1,CNTFRQ_EL0":"=r"(start),"=r"(hz));
+    if(hz<1000000UL || hz>1000000000UL)r8_fail(8);
+    while (gicr[r8_gicr_index(cpu()->id)].WAKER & GICR_WAKER_ChildrenASleep_BIT) {
+        __asm__ volatile("mrs %0,CNTPCT_EL0":"=r"(now));
+        if(now-start>hz*2)r8_fail(9);
+        r8_wait_poll();
+    }
 
-    gicr[cpu()->id].IGROUPR0 = ~0U;
-    gicr[cpu()->id].ICENABLER0 = ~0U;
-    gicr[cpu()->id].ICPENDR0 = ~0U;
-    gicr[cpu()->id].ICACTIVER0 = ~0U;
+    gicr[r8_gicr_index(cpu()->id)].IGROUPR0 = ~0U;
+    gicr[r8_gicr_index(cpu()->id)].ICENABLER0 = ~0U;
+    gicr[r8_gicr_index(cpu()->id)].ICPENDR0 = ~0U;
+    gicr[r8_gicr_index(cpu()->id)].ICACTIVER0 = ~0U;
 
     for (size_t i = 0; i < GIC_NUM_PRIO_REGS(GIC_CPU_PRIV); i++) {
-        gicr[cpu()->id].IPRIORITYR[i] = ~0U;
+        gicr[r8_gicr_index(cpu()->id)].IPRIORITYR[i] = ~0U;
     }
 }
+
+#endif
 
 void gicc_save_state(struct gicc_state* state)
 {
     state->PMR = (uint32_t)sysreg_icc_pmr_el1_read();
     state->BPR = (uint32_t)sysreg_icc_bpr1_el1_read();
-    state->priv_ISENABLER = gicr[cpu()->id].ISENABLER0;
+    state->priv_ISENABLER = gicr[r8_gicr_index(cpu()->id)].ISENABLER0;
 
     for (size_t i = 0; i < GIC_NUM_PRIO_REGS(GIC_CPU_PRIV); i++) {
-        state->priv_IPRIORITYR[i] = gicr[cpu()->id].IPRIORITYR[i];
+        state->priv_IPRIORITYR[i] = gicr[r8_gicr_index(cpu()->id)].IPRIORITYR[i];
     }
 
     state->HCR = (uint32_t)sysreg_ich_hcr_el2_read();
@@ -76,10 +87,10 @@ void gicc_restore_state(struct gicc_state* state)
     sysreg_icc_igrpen1_el1_write(ICC_IGRPEN_EL1_ENB_BIT);
     sysreg_icc_pmr_el1_write(state->PMR);
     sysreg_icc_bpr1_el1_write(state->BPR);
-    gicr[cpu()->id].ISENABLER0 = state->priv_ISENABLER;
+    gicr[r8_gicr_index(cpu()->id)].ISENABLER0 = state->priv_ISENABLER;
 
     for (size_t i = 0; i < GIC_NUM_PRIO_REGS(GIC_CPU_PRIV); i++) {
-        gicr[cpu()->id].IPRIORITYR[i] = state->priv_IPRIORITYR[i];
+        gicr[r8_gicr_index(cpu()->id)].IPRIORITYR[i] = state->priv_IPRIORITYR[i];
     }
 
     sysreg_ich_hcr_el2_write(state->HCR);
@@ -90,7 +101,12 @@ void gicc_restore_state(struct gicc_state* state)
 
 void gic_cpu_init()
 {
+    r8_gicr_check(gicr[r8_gicr_index(cpu()->id)].TYPER);
+#if !defined(BAO_CPU0_LINUX_LOCAL_GIC)
     gicr_init();
+#else
+    if(cpu()->id!=0)gicr_init();
+#endif
     gicc_init();
 }
 
@@ -99,7 +115,7 @@ void gic_map_mmio()
     gicd = (void*)mem_alloc_map_dev(&cpu()->as, SEC_HYP_GLOBAL, INVALID_VA,
         platform.arch.gic.gicd_addr, NUM_PAGES(sizeof(struct gicd_hw)));
     gicr = (void*)mem_alloc_map_dev(&cpu()->as, SEC_HYP_GLOBAL, INVALID_VA,
-        platform.arch.gic.gicr_addr, NUM_PAGES(sizeof(struct gicr_hw) * PLAT_CPU_NUM));
+        platform.arch.gic.gicr_addr, NUM_PAGES(sizeof(struct gicr_hw) * 4));
 }
 
 void gicr_set_prio(irqid_t int_id, uint8_t prio, cpuid_t gicr_id)
@@ -110,8 +126,8 @@ void gicr_set_prio(irqid_t int_id, uint8_t prio, cpuid_t gicr_id)
 
     spin_lock(&gicr_lock);
 
-    gicr[gicr_id].IPRIORITYR[reg_ind] =
-        (gicr[gicr_id].IPRIORITYR[reg_ind] & ~mask) | ((((uint32_t)prio) << off) & mask);
+    gicr[r8_gicr_index(gicr_id)].IPRIORITYR[reg_ind] =
+        (gicr[r8_gicr_index(gicr_id)].IPRIORITYR[reg_ind] & ~mask) | ((((uint32_t)prio) << off) & mask);
 
     spin_unlock(&gicr_lock);
 }
@@ -124,7 +140,7 @@ uint8_t gicr_get_prio(irqid_t int_id, cpuid_t gicr_id)
     spin_lock(&gicr_lock);
 
     uint8_t prio =
-        (uint8_t)((gicr[gicr_id].IPRIORITYR[reg_ind] >> off) & BIT32_MASK(off, GIC_PRIO_BITS));
+        (uint8_t)((gicr[r8_gicr_index(gicr_id)].IPRIORITYR[reg_ind] >> off) & BIT32_MASK(off, GIC_PRIO_BITS));
 
     spin_unlock(&gicr_lock);
 
@@ -140,9 +156,9 @@ void gicr_set_icfgr(irqid_t int_id, uint8_t cfg, cpuid_t gicr_id)
     spin_lock(&gicr_lock);
 
     if (reg_ind == 0) {
-        gicr[gicr_id].ICFGR0 = (gicr[gicr_id].ICFGR0 & ~mask) | ((((uint32_t)cfg) << off) & mask);
+        gicr[r8_gicr_index(gicr_id)].ICFGR0 = (gicr[r8_gicr_index(gicr_id)].ICFGR0 & ~mask) | ((((uint32_t)cfg) << off) & mask);
     } else {
-        gicr[gicr_id].ICFGR1 = (gicr[gicr_id].ICFGR1 & ~mask) | ((((uint32_t)cfg) << off) & mask);
+        gicr[r8_gicr_index(gicr_id)].ICFGR1 = (gicr[r8_gicr_index(gicr_id)].ICFGR1 & ~mask) | ((((uint32_t)cfg) << off) & mask);
     }
 
     spin_unlock(&gicr_lock);
@@ -152,9 +168,9 @@ void gicr_set_pend(irqid_t int_id, bool pend, cpuid_t gicr_id)
 {
     spin_lock(&gicr_lock);
     if (pend) {
-        gicr[gicr_id].ISPENDR0 = (1U) << (int_id);
+        gicr[r8_gicr_index(gicr_id)].ISPENDR0 = (1U) << (int_id);
     } else {
-        gicr[gicr_id].ICPENDR0 = (1U) << (int_id);
+        gicr[r8_gicr_index(gicr_id)].ICPENDR0 = (1U) << (int_id);
     }
     spin_unlock(&gicr_lock);
 }
@@ -162,7 +178,7 @@ void gicr_set_pend(irqid_t int_id, bool pend, cpuid_t gicr_id)
 static bool gicr_get_pend(irqid_t int_id, cpuid_t gicr_id)
 {
     if (gic_is_priv(int_id)) {
-        return !!(gicr[gicr_id].ISPENDR0 & GIC_INT_MASK(int_id));
+        return !!(gicr[r8_gicr_index(gicr_id)].ISPENDR0 & GIC_INT_MASK(int_id));
     } else {
         return false;
     }
@@ -173,9 +189,9 @@ void gicr_set_act(irqid_t int_id, bool act, cpuid_t gicr_id)
     spin_lock(&gicr_lock);
 
     if (act) {
-        gicr[gicr_id].ISACTIVER0 = GIC_INT_MASK(int_id);
+        gicr[r8_gicr_index(gicr_id)].ISACTIVER0 = GIC_INT_MASK(int_id);
     } else {
-        gicr[gicr_id].ICACTIVER0 = GIC_INT_MASK(int_id);
+        gicr[r8_gicr_index(gicr_id)].ICACTIVER0 = GIC_INT_MASK(int_id);
     }
 
     spin_unlock(&gicr_lock);
@@ -184,7 +200,7 @@ void gicr_set_act(irqid_t int_id, bool act, cpuid_t gicr_id)
 static bool gicr_get_act(irqid_t int_id, cpuid_t gicr_id)
 {
     if (gic_is_priv(int_id)) {
-        return !!(gicr[gicr_id].ISACTIVER0 & GIC_INT_MASK(int_id));
+        return !!(gicr[r8_gicr_index(gicr_id)].ISACTIVER0 & GIC_INT_MASK(int_id));
     } else {
         return false;
     }
@@ -196,9 +212,9 @@ void gicr_set_enable(irqid_t int_id, bool en, cpuid_t gicr_id)
 
     spin_lock(&gicr_lock);
     if (en) {
-        gicr[gicr_id].ISENABLER0 = bit;
+        gicr[r8_gicr_index(gicr_id)].ISENABLER0 = bit;
     } else {
-        gicr[gicr_id].ICENABLER0 = bit;
+        gicr[r8_gicr_index(gicr_id)].ICENABLER0 = bit;
     }
     spin_unlock(&gicr_lock);
 }

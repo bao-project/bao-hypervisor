@@ -4,6 +4,7 @@
  */
 
 #include <ipc.h>
+#include <r19_guest.h>
 
 #include <cpu.h>
 #include <vmm.h>
@@ -41,6 +42,7 @@ static void ipc_notify(size_t shmem_id, size_t event_id)
     if (ipc_obj != NULL && event_id < ipc_obj->interrupt_num) {
         irqid_t irq_id = ipc_obj->interrupts[event_id];
         vcpu_inject_irq(cpu()->vcpu, irq_id);
+        r19_ipc_delivered(shmem_id,event_id,irq_id);
     }
 }
 
@@ -58,10 +60,8 @@ static void ipc_handler(uint32_t event, uint64_t data)
 }
 CPU_MSG_HANDLER(ipc_handler, IPC_CPUMSG_ID)
 
-long int ipc_hypercall(void)
+long ipc_notify_send(size_t ipc_id,size_t ipc_event)
 {
-    unsigned long ipc_id = hypercall_get_arg(cpu()->vcpu, 0);
-    unsigned long ipc_event = hypercall_get_arg(cpu()->vcpu, 1);
 
     long int ret = -HC_E_SUCCESS;
 
@@ -83,7 +83,7 @@ long int ipc_hypercall(void)
 
         for (size_t i = 0; i < platform.cpu_num; i++) {
             if (ipc_cpu_masters & (1ULL << i)) {
-                cpu_send_msg(i, &msg);
+                if(!cpu_try_send_msg(i,&msg))ret=-HC_E_FAILURE;
             }
         }
 
@@ -92,4 +92,9 @@ long int ipc_hypercall(void)
     }
 
     return ret;
+}
+
+long int ipc_hypercall(void)
+{
+ return ipc_notify_send(hypercall_get_arg(cpu()->vcpu,0),hypercall_get_arg(cpu()->vcpu,1));
 }

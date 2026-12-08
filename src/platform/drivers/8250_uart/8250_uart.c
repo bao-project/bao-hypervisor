@@ -44,6 +44,18 @@ void uart_enable(volatile struct uart8250_hw* uart)
 
 void uart_putc(volatile struct uart8250_hw* uart, int8_t c)
 {
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+    /* The diagnostic image inherits UART clock/divisor state from U-Boot.
+     * Bound TX polling so a missing clock cannot deadlock the smoke test. */
+    for (unsigned int i = 0; i < 16384; i++) {
+        if (uart->lsr & UART8250_LSR_THRE) {
+            uart->thr = (uart8250_reg_t)c;
+            return;
+        }
+    }
+    return;
+#else
     while (!(uart->lsr & UART8250_LSR_THRE)) { }
     uart->thr = (uart8250_reg_t)c;
+#endif
 }

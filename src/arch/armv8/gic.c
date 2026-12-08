@@ -18,12 +18,14 @@
 #include <spinlock.h>
 #include <platform.h>
 #include <fences.h>
+#include <console.h>
 
 volatile struct gicd_hw* gicd;
 spinlock_t gicd_lock;
 
 static irqid_t gic_maintenance_id;
 
+#if !defined(BAO_CPU0_LINUX_LOCAL_GIC)
 static void gicd_init(void)
 {
     size_t int_num = gic_num_irqs();
@@ -66,6 +68,11 @@ static void gicd_init(void)
 
     /* No need to setup gicd->NSACR as all interrupts are  setup to group 1 */
 
+}
+#endif
+
+static void gic_reserve_maintenance(void)
+{
     gic_maintenance_id =
         interrupts_reserve(platform.arch.gic.maintenance_id, gic_maintenance_handler);
     if (gic_maintenance_id == INVALID_IRQID) {
@@ -84,7 +91,22 @@ void gic_init(void)
 
     if (cpu_is_master()) {
         gic_map_mmio();
+#if !defined(BAO_CPU0_LINUX_LOCAL_GIC)
         gicd_init();
+#else
+        uint32_t before = gicd->CTLR;
+        uint32_t requested = before | GICD_CTLR_ENA_BIT;
+        gicd->CTLR = requested;
+        __asm__ volatile("dsb sy" ::: "memory");
+        uint32_t after = gicd->CTLR;
+        console_printk("LINUX_GICD_ENABLE BEFORE=0x%x REQUESTED=0x%x AFTER=0x%x\n",
+            before, requested, after);
+        if ((after & GICD_CTLR_ENA_BIT) == 0U) {
+            console_printk("LINUX_GICD_ENABLE_FAILED\n");
+            return;
+        }
+#endif
+        gic_reserve_maintenance();
         NUM_LRS = gich_num_lrs();
     }
 

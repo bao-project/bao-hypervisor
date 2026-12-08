@@ -1,3 +1,4 @@
+#include <r8_smp.h>
 /**
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (c) Bao Project and Contributors. All rights reserved.
@@ -130,7 +131,7 @@ static void vgicr_emul_pidr_access(struct emul_access* acc, struct vgic_reg_hand
         unsigned long val = 0;
         cpuid_t pgicr_id = vm_translate_to_pcpuid(cpu()->vcpu->vm, vgicr_id);
         if (pgicr_id != INVALID_CPUID) {
-            val = gicr[pgicr_id].ID[((acc->addr & 0xff) - 0xd0) / 4];
+            val = gicr[r8_gicr_index(pgicr_id)].ID[((acc->addr & 0xff) - 0xd0) / 4];
         }
         vcpu_writereg(cpu()->vcpu, acc->reg, val);
     }
@@ -380,7 +381,7 @@ void vgic_init(struct vm* vm, const struct vgic_dscrp* vgic_dscrp)
         typer |= !!(vcpu->id == vcpu->vm->cpu_num - 1) ? (UINT64_C(1) << GICR_TYPER_LAST_OFF) : 0;
         vcpu->arch.vgic_priv.vgicr.TYPER = typer;
 
-        vcpu->arch.vgic_priv.vgicr.IIDR = gicr[cpu()->id].IIDR;
+        vcpu->arch.vgic_priv.vgicr.IIDR = gicr[r8_gicr_index(cpu()->id)].IIDR;
         vcpu->arch.vgic_priv.vgicr.lock = SPINLOCK_INITVAL;
     }
 

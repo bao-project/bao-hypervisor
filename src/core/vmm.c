@@ -4,6 +4,8 @@
  */
 
 #include <vmm.h>
+#include <r8_smp.h>
+#include <r19_guest.h>
 #include <vm.h>
 #include <config.h>
 #include <cpu.h>
@@ -11,6 +13,9 @@
 #include <fences.h>
 #include <string.h>
 #include <shmem.h>
+#if defined(BAO_LINUX_EXTERNAL)
+#include <guest_recovery.h>
+#endif
 
 static struct vm_assignment {
     spinlock_t lock;
@@ -147,8 +152,37 @@ void vmm_init()
         struct vm_config* vm_config = &config.vmlist[vm_id];
         struct vm* vm = vm_init(vm_alloc, &vm_assign[vm_id].root_sync, vm_config, master, vm_id);
         cpu_sync_barrier(&vm->sync);
+#if defined(BAO_RK3588_CPU0_SMOKE_STOP_BEFORE_GIC)
+        unsigned long hcr, vtcr, vttbr, sctlr, par;
+        const unsigned long probe_ipa = vm_config->entry + 0x1000UL;
+        __asm__ volatile("isb\nmrs %0, HCR_EL2\nmrs %1, VTCR_EL2\n"
+            "mrs %2, VTTBR_EL2\nmrs %3, SCTLR_EL1"
+            : "=r"(hcr), "=r"(vtcr), "=r"(vttbr), "=r"(sctlr));
+        __asm__ volatile("at S12E1R, %1\nisb\nmrs %0, PAR_EL1"
+            : "=r"(par) : "r"(probe_ipa) : "memory");
+        const unsigned long pa = par & 0x000fffffffffF000UL;
+        unsigned long expected_pa = 0;
+        for (size_t i = 0; i < vm_config->platform.region_num; i++) {
+            const struct vm_mem_region* region = &vm_config->platform.regions[i];
+            if (region->place_phys && probe_ipa >= region->base &&
+                probe_ipa - region->base < region->size) {
+                expected_pa = region->phys + (probe_ipa - region->base);
+            }
+        }
+        console_printk("GUEST_S2 HCR=0x%lx VTCR=0x%lx VTTBR=0x%lx SCTLR=0x%lx IPA=0x%lx PAR=0x%lx PA=0x%lx\n",
+            hcr, vtcr, vttbr, sctlr, probe_ipa, par, pa);
+        if (!(hcr & 1UL) || (sctlr & 1UL) || (par & 1UL) || pa == probe_ipa ||
+            expected_pa == 0 || pa != expected_pa) {
+            console_printk("GUEST_STAGE2_EXPECTED_PA=0x%lx\n", expected_pa);
+            console_printk("GUEST_STAGE2_CHECK_FAILED\n");
+            r8_fail(25);
+        }
+
+#endif
+        if(!r19_guest_diag_attach(vm))r8_fail(26);
+        r19_guest_enter();
         vcpu_run(cpu()->vcpu);
     } else {
-        cpu_powerdown();
+        r8_fail(31);
     }
 }
