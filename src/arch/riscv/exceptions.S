@@ -50,29 +50,27 @@
     csrrw   x31, sscratch, x31
     STORE   x31, VCPU_XREG_OFFSET(31)(sp)
 
-    csrr    t0, CSR_HSTATUS
-    STORE   t0, VCPU_REGS_HSTATUS_OFF(sp)
     csrr    t0, sstatus
     STORE   t0, VCPU_REGS_SSTATUS_OFF(sp)
     csrr    t0, sepc
     STORE   t0, VCPU_REGS_SEPC_OFF(sp)
+    csrr    t0, CSR_HSTATUS
+    STORE   t0, VCPU_REGS_HSTATUS_OFF(sp)
 
     /*
      * Preserve the saved stack pointer for HS-mode traps
      * so that the handler does not overwrite existing stack frames.
      * Guest traps still switch to the top of the CPU stack.
-     * hstatus.SPV is bit 7.
      */
-    csrr    t0, CSR_HSTATUS
-    andi    t0, t0, (1 << 7)
-    bnez    t0, 8f
+    andi    t0, t0, HSTATUS_SPV
+    bnez    t0, 1f
     LOAD    sp, VCPU_XREG_OFFSET(2)(sp)
-    j       9f
-8:
+    j       2f
+1:
     li      sp, BAO_CPU_BASE
     li      t0, (CPU_STACK_OFF + CPU_STACK_SIZE)
     add     sp, sp, t0
-9:
+2:
 
     .option push
     .option norelax
