@@ -1,0 +1,31 @@
+name: Housekeeping
+
+# Enforces the rules of the contribution guidelines that GitHub does not. See the bao-ci README.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize, edited, assigned, unassigned]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report what would be done
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  discussions: write
+  statuses: write
+
+concurrency: housekeeping
+
+jobs:
+
+  housekeeping:
+    uses: bao-project/bao-ci/.github/workflows/housekeeping.yaml@main
+    with:
+      enforce_since: "2026-12-09"
+      dry_run: ${{ inputs.dry_run || false }}
