@@ -101,50 +101,44 @@ static void emulate_intc_imr_access(struct emul_access* acc)
         return;
     }
 
-    unsigned long mask = BIT_MASK(0, acc->width * 8);
+    unsigned long width_mask = BIT_MASK(0, acc->width * 8);
     size_t addr_off = acc->addr & 0x3UL;
-    irqid_t first_imr_int = 0;
+    unsigned long shift = addr_off * 8;
+    irqid_t first_imr_int = (irqid_t)(reg_idx * 32) + 32;
     volatile uint32_t* tgt_reg = &(intc2_hw->IMR[reg_idx]);
 
-    first_imr_int = reg_idx * 32;
-    first_imr_int += 32;
-
     if (emul_arch_is_bwop(&acc->arch)) {
-        volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
-        emul_arch_bwop_emul_acc(&acc->arch, byte_addr);
-    } else if (acc->write) {
-        unsigned long val = vcpu_readreg(vcpu, acc->reg);
-        unsigned long write_val = *tgt_reg;
+        /* a bit instruction touches the mask bit of one interrupt, which the VM must own */
+        irqid_t int_id = first_imr_int + (irqid_t)shift + acc->arch.bit;
 
-        for (unsigned int i = 0; i < 32; i++) {
-            if (!vm_has_interrupt(vm, i + first_imr_int)) {
-                continue;
-            }
-            if ((1UL << i) & val) {
-                write_val |= (1UL << i);
-            } else {
-                write_val &= ~(1UL << i);
-            }
+        if (vm_has_interrupt(vm, int_id)) {
+            volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
+            emul_arch_bwop_emul_acc(&acc->arch, byte_addr);
+        } else {
+            emul_arch_ignore_access(acc);
         }
-        *tgt_reg = ((write_val & mask) << (addr_off * 8)) | (*tgt_reg & ~(mask << (addr_off * 8)));
     } else {
-        unsigned long val = 0;
-
+        /* a load or a store only sees, and only changes, the mask bits of the VM's interrupts */
+        unsigned long owned = 0;
         for (unsigned int i = 0; i < 32; i++) {
-            if (!vm_has_interrupt(vm, i + first_imr_int)) {
-                continue;
-            }
-            unsigned int imr_val = *tgt_reg;
-            if ((1UL << i) & imr_val) {
-                val |= (1UL << i);
+            if (vm_has_interrupt(vm, first_imr_int + i)) {
+                owned |= (1UL << i);
             }
         }
 
-        val = (val >> (addr_off * 8)) & mask;
-        if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
-            val |= ~mask;
+        if (acc->write) {
+            unsigned long val = vcpu_readreg(vcpu, acc->reg) << shift;
+            unsigned long write_mask = (width_mask << shift) & owned;
+
+            *tgt_reg = (*tgt_reg & ~write_mask) | (val & write_mask);
+        } else {
+            unsigned long val = ((*tgt_reg & owned) >> shift) & width_mask;
+
+            if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
+                val |= ~width_mask;
+            }
+            vcpu_writereg(vcpu, acc->reg, val);
         }
-        vcpu_writereg(vcpu, acc->reg, val);
     }
 }
 
