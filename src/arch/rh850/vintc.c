@@ -142,6 +142,39 @@ static void emulate_intc_imr_access(struct emul_access* acc)
     }
 }
 
+/**
+ * The EIBD register as the guest sees it: the PEID field holds the vcpu the interrupt is bound to
+ * and every other field reads zero. The remaining fields (GM, GPID, CST, BCP) say which VM owns
+ * the interrupt and how it is delivered, and belong to the hypervisor.
+ */
+static unsigned long vintc2_eibd_read(struct vm* vm, volatile uint32_t* tgt_reg)
+{
+    unsigned long phys_peid = *tgt_reg & INTC_EIBD_PEID_MASK;
+    unsigned long virt_peid = vm_translate_to_vcpuid(vm, phys_peid);
+
+    if (virt_peid == INVALID_CPUID) {
+        ERROR("Inconsistent state in intc2\n");
+    }
+
+    return virt_peid & INTC_EIBD_PEID_MASK;
+}
+
+/**
+ * Store a guest's value of the EIBD register: only the PEID field is taken from it, translated to
+ * the physical cpu; the fields of the hypervisor are kept.
+ */
+static void vintc2_eibd_write(struct vm* vm, volatile uint32_t* tgt_reg, unsigned long val)
+{
+    unsigned long phys_peid = vm_translate_to_pcpuid(vm, val & INTC_EIBD_PEID_MASK);
+
+    if (phys_peid == INVALID_CPUID) {
+        /* in case the vcpu_id is invalid sanitize the write by using the first vcpu */
+        phys_peid = vm_translate_to_pcpuid(vm, 0);
+    }
+
+    *tgt_reg = (*tgt_reg & INTC_EIBD_HYP_MASK) | (phys_peid & INTC_EIBD_PEID_MASK);
+}
+
 static void emulate_intc_eibd_access(struct emul_access* acc)
 {
     struct vcpu* vcpu = cpu()->vcpu;
@@ -158,44 +191,43 @@ static void emulate_intc_eibd_access(struct emul_access* acc)
     }
 
     unsigned long mask = BIT_MASK(0, acc->width * 8);
-    size_t addr_off = acc->addr & 0x3UL;
-    irqid_t int_id = 0;
+    unsigned long shift = (acc->addr & 0x3UL) * 8;
     volatile uint32_t* tgt_reg = &(intc2_hw->EIBD[reg_idx]);
-    int_id = reg_idx + 32;
+    irqid_t int_id = reg_idx + 32;
 
-    if (vm_has_interrupt(vm, int_id)) {
-        if (emul_arch_is_bwop(&acc->arch)) {
-            volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
-            emul_arch_bwop_emul_acc(&acc->arch, byte_addr);
-        } else if (acc->write) {
-            unsigned long val = vcpu_readreg(vcpu, acc->reg);
-            unsigned long virt_peid = val & 0x7UL;
-            unsigned long phys_peid = vm_translate_to_pcpuid(vm, virt_peid);
-            if (phys_peid == INVALID_CPUID) {
-                /* in case the vcpu_id is invalid sanitize the write by using the first vcpu */
-                phys_peid = vm_translate_to_pcpuid(vm, 0);
-            }
-            val = (*tgt_reg & INTC_EIBD_HYP_MASK) | (phys_peid & INTC_EIBD_PEID_MASK);
-            *tgt_reg = ((val & mask) << (addr_off * 8)) | (*tgt_reg & ~(mask << (addr_off * 8)));
+    if (!vm_has_interrupt(vm, int_id)) {
+        emul_arch_ignore_access(acc);
+        return;
+    }
+
+    /**
+     * Every access is emulated on the guest's view of the register, never on the register itself.
+     * Only the first byte of that view holds anything: the PEID field. The other bytes read zero
+     * and ignore writes.
+     */
+    if (emul_arch_is_bwop(&acc->arch)) {
+        if (shift != 0) {
+            emul_arch_ignore_access(acc);
         } else {
-            unsigned long val = *tgt_reg;
-            unsigned long phys_peid = val & 0x7UL;
-            unsigned long virt_peid = vm_translate_to_vcpuid(vm, phys_peid);
-            if (virt_peid == INVALID_CPUID) {
-                ERROR("Inconsistent state in intc2\n");
-            } else {
-                val = (virt_peid & INTC_EIBD_PEID_MASK);
-            }
+            uint8_t byte = (uint8_t)vintc2_eibd_read(vm, tgt_reg);
 
-            val = (val >> (addr_off * 8)) & mask;
-            if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
-                val |= ~mask;
+            emul_arch_bwop_emul_acc(&acc->arch, &byte);
+            if (acc->arch.bwop != EMUL_ARCH_BWOP_TST1) {
+                vintc2_eibd_write(vm, tgt_reg, byte);
             }
-
-            vcpu_writereg(vcpu, acc->reg, val);
+        }
+    } else if (acc->write) {
+        if (shift == 0) {
+            vintc2_eibd_write(vm, tgt_reg, vcpu_readreg(vcpu, acc->reg));
         }
     } else {
-        emul_arch_ignore_access(acc);
+        unsigned long val = (vintc2_eibd_read(vm, tgt_reg) >> shift) & mask;
+
+        if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
+            val |= ~mask;
+        }
+
+        vcpu_writereg(vcpu, acc->reg, val);
     }
 }
 
