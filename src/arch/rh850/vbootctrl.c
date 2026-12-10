@@ -5,6 +5,7 @@
 
 #include <vbootctrl.h>
 #include <arch/emul.h>
+#include <emul_utils.h>
 
 static bool vbootctrl_emul_handler(struct emul_access* acc)
 {
@@ -13,10 +14,7 @@ static bool vbootctrl_emul_handler(struct emul_access* acc)
     struct vcpu* waking_vcpu = NULL;
 
     if ((acc->addr != platform.arch.bootctrl_addr) || (acc->width != 4)) {
-        /* ignore access */
-        if (!acc->write && !emul_arch_is_bwop(&acc->arch)) {
-            vcpu_writereg(vcpu, acc->reg, 0);
-        }
+        emul_arch_ignore_access(acc);
         return true;
     }
 
