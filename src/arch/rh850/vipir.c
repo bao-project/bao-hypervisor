@@ -48,8 +48,12 @@ static bool vipir_emul_handler(struct emul_access* acc)
         pe_idx = vm_translate_to_pcpuid(vm, virt_peid);
     }
 
-    /* no such channel or vcpu: a load reads 0, a bit operation finds the bit clear */
-    if ((chan_idx >= IPIR_NUM_CHANNELS) || (pe_idx >= PLAT_CPU_NUM)) {
+    /**
+     * No such channel or vcpu, or the reserved space between the calling cpu's own channels and
+     * the first per-cpu block: a load reads 0, a bit operation finds the bit clear.
+     */
+    if ((chan_idx >= IPIR_NUM_CHANNELS) || (pe_idx >= PLAT_CPU_NUM) ||
+        (self && (acc_offset >= sizeof(ipir->self)))) {
         emul_arch_ignore_access(acc);
         return true;
     }
