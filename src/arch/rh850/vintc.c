@@ -45,17 +45,12 @@ static void emulate_intc_eic_access(struct emul_access* acc)
     struct vcpu* vcpu = cpu()->vcpu;
     struct vm* vm = vcpu->vm;
 
-    if (acc->width > 2) {
-        /* ignore access */
-        return;
-    }
-
     size_t acc_intc2_offset = acc->addr - (unsigned long)intc2_hw;
     unsigned long bot = offsetof(struct intc2, EIC);
     size_t reg_idx = (acc_intc2_offset - bot) / 2;
 
-    if (acc_intc2_offset < bot) {
-        /* the reserved space before the array */
+    if ((acc->width > 2) || (acc_intc2_offset < bot)) {
+        /* wider than the 16-bit register, or the reserved space before the array */
         emul_arch_ignore_access(acc);
         return;
     }
@@ -83,8 +78,8 @@ static void emulate_intc_eic_access(struct emul_access* acc)
 
             vcpu_writereg(vcpu, acc->reg, val);
         }
-    } else if (!acc->write) {
-        vcpu_writereg(vcpu, acc->reg, 0);
+    } else {
+        emul_arch_ignore_access(acc);
     }
 }
 
@@ -202,8 +197,8 @@ static void emulate_intc_eibd_access(struct emul_access* acc)
 
             vcpu_writereg(vcpu, acc->reg, val);
         }
-    } else if (!acc->write) {
-        vcpu_writereg(vcpu, acc->reg, 0);
+    } else {
+        emul_arch_ignore_access(acc);
     }
 }
 
@@ -244,8 +239,8 @@ static void emulate_intc_eeic_access(struct emul_access* acc)
 
             vcpu_writereg(vcpu, acc->reg, val);
         }
-    } else if (!acc->write) {
-        vcpu_writereg(vcpu, acc->reg, 0);
+    } else {
+        emul_arch_ignore_access(acc);
     }
 }
 
@@ -273,9 +268,7 @@ static bool vintc2_emul_handler(struct emul_access* acc)
                 return false;
         }
     } else {
-        if (!acc->write) {
-            vcpu_writereg(cpu()->vcpu, acc->reg, 0);
-        }
+        emul_arch_ignore_access(acc);
     }
 
     return true;
