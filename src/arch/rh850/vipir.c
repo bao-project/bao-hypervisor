@@ -28,8 +28,9 @@ static bool vipir_emul_handler(struct emul_access* acc)
     struct vm* vm = vcpu->vm;
 
     if (acc->width != 1) {
-        /* only 8bit aligment allowed */
-        return false;
+        /* the registers can only be accessed in 8-bit units */
+        emul_arch_ignore_access(acc);
+        return true;
     }
 
     volatile uint8_t* tgt_reg = NULL;
