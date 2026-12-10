@@ -59,8 +59,6 @@ static bool vipir_emul_handler(struct emul_access* acc)
         return true;
     }
 
-    spin_lock(&ipir_lock[pe_idx][chan_idx]);
-
     switch (acc_offset & IPIR_REG_OFFSET_MASK) {
         case offsetof(struct ipir_chann, IPInEN):
             tgt_reg = &(ipir->pe[pe_idx].chann[chan_idx].IPInEN);
@@ -81,25 +79,31 @@ static bool vipir_emul_handler(struct emul_access* acc)
             tgt_reg = NULL;
     }
 
-    if ((chan_idx != IPI_HYP_IRQ_ID) && (tgt_reg != NULL)) {
-        if (emul_arch_is_bwop(&acc->arch)) {
-            cpuid_t pcpu = vm_translate_to_pcpuid(vm, acc->arch.bit);
-            if (pcpu == INVALID_CPUID) {
-                /* a bit for a vcpu the vm does not have reads as clear */
-                emul_arch_ignore_access(acc);
-            } else {
-                acc->arch.bit = (uint8_t)pcpu;
-                emul_arch_bwop_emul_acc(&acc->arch, tgt_reg);
-            }
-        } else if (acc->write) {
-            unsigned long val = (uint8_t)vcpu_readreg(vcpu, acc->reg);
-            val = (uint8_t)vm_translate_to_pcpu_mask(vm, val, PLAT_CPU_NUM);
-            *tgt_reg = (uint8_t)((*tgt_reg & ~vm->cpus) | (val & vm->cpus));
+    /* the channel of the hypervisor, or the reserved space between a channel's registers */
+    if ((chan_idx == IPI_HYP_IRQ_ID) || (tgt_reg == NULL)) {
+        emul_arch_ignore_access(acc);
+        return true;
+    }
+
+    spin_lock(&ipir_lock[pe_idx][chan_idx]);
+
+    if (emul_arch_is_bwop(&acc->arch)) {
+        cpuid_t pcpu = vm_translate_to_pcpuid(vm, acc->arch.bit);
+        if (pcpu == INVALID_CPUID) {
+            /* a bit for a vcpu the vm does not have reads as clear */
+            emul_arch_ignore_access(acc);
         } else {
-            uint8_t val = *tgt_reg;
-            val = (uint8_t)vm_translate_to_vcpu_mask(vm, val, PLAT_CPU_NUM);
-            vcpu_writereg(vcpu, acc->reg, val);
+            acc->arch.bit = (uint8_t)pcpu;
+            emul_arch_bwop_emul_acc(&acc->arch, tgt_reg);
         }
+    } else if (acc->write) {
+        unsigned long val = (uint8_t)vcpu_readreg(vcpu, acc->reg);
+        val = (uint8_t)vm_translate_to_pcpu_mask(vm, val, PLAT_CPU_NUM);
+        *tgt_reg = (uint8_t)((*tgt_reg & ~vm->cpus) | (val & vm->cpus));
+    } else {
+        uint8_t val = *tgt_reg;
+        val = (uint8_t)vm_translate_to_vcpu_mask(vm, val, PLAT_CPU_NUM);
+        vcpu_writereg(vcpu, acc->reg, val);
     }
 
     spin_unlock(&ipir_lock[pe_idx][chan_idx]);
