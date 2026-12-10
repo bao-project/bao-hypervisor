@@ -5,6 +5,7 @@
 
 #include <vipir.h>
 #include <emul.h>
+#include <emul_utils.h>
 #include <vm.h>
 #include <cpu.h>
 #include <ipir.h>
@@ -49,12 +50,7 @@ static bool vipir_emul_handler(struct emul_access* acc)
 
     /* no such channel or vcpu: a load reads 0, a bit operation finds the bit clear */
     if ((chan_idx >= IPIR_NUM_CHANNELS) || (pe_idx >= PLAT_CPU_NUM)) {
-        if (emul_arch_is_bwop(&acc->arch)) {
-            uint8_t zero = 0;
-            emul_arch_bwop_emul_acc(&acc->arch, &zero);
-        } else if (!acc->write) {
-            vcpu_writereg(vcpu, acc->reg, 0);
-        }
+        emul_arch_ignore_access(acc);
         return true;
     }
 
@@ -85,8 +81,7 @@ static bool vipir_emul_handler(struct emul_access* acc)
             cpuid_t pcpu = vm_translate_to_pcpuid(vm, acc->arch.bit);
             if (pcpu == INVALID_CPUID) {
                 /* a bit for a vcpu the vm does not have reads as clear */
-                uint8_t zero = 0;
-                emul_arch_bwop_emul_acc(&acc->arch, &zero);
+                emul_arch_ignore_access(acc);
             } else {
                 acc->arch.bit = (uint8_t)pcpu;
                 emul_arch_bwop_emul_acc(&acc->arch, tgt_reg);

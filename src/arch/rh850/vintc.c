@@ -4,6 +4,7 @@
  */
 
 #include <emul.h>
+#include <emul_utils.h>
 #include <interrupts.h>
 #include <platform.h>
 #include <vm.h>
@@ -39,21 +40,6 @@ void vintc_inject(struct vcpu* vcpu, irqid_t int_id)
     intc_set_pend(int_id, true);
 }
 
-/**
- * An access to the reserved space of the intc2 range: a load reads 0, a bit operation finds the
- * bit clear, a store is ignored. Same treatment the handlers give an interrupt the VM was not
- * given.
- */
-static void vintc2_ignore_access(struct emul_access* acc)
-{
-    if (emul_arch_is_bwop(&acc->arch)) {
-        uint8_t zero = 0;
-        emul_arch_bwop_emul_acc(&acc->arch, &zero);
-    } else if (!acc->write) {
-        vcpu_writereg(cpu()->vcpu, acc->reg, 0);
-    }
-}
-
 static void emulate_intc_eic_access(struct emul_access* acc)
 {
     struct vcpu* vcpu = cpu()->vcpu;
@@ -70,7 +56,7 @@ static void emulate_intc_eic_access(struct emul_access* acc)
 
     if (acc_intc2_offset < bot) {
         /* the reserved space before the array */
-        vintc2_ignore_access(acc);
+        emul_arch_ignore_access(acc);
         return;
     }
 
@@ -113,7 +99,7 @@ static void emulate_intc_imr_access(struct emul_access* acc)
 
     if ((acc_intc2_offset < bot) || (reg_idx >= INTC2_IMR_NUM)) {
         /* the reserved space before or after the array */
-        vintc2_ignore_access(acc);
+        emul_arch_ignore_access(acc);
         return;
     }
 
@@ -175,7 +161,7 @@ static void emulate_intc_eibd_access(struct emul_access* acc)
 
     if (acc_intc2_offset < bot) {
         /* the reserved space before the array */
-        vintc2_ignore_access(acc);
+        emul_arch_ignore_access(acc);
         return;
     }
 
@@ -232,7 +218,7 @@ static void emulate_intc_eeic_access(struct emul_access* acc)
 
     if (acc_intc2_offset < bot) {
         /* the reserved space before the array */
-        vintc2_ignore_access(acc);
+        emul_arch_ignore_access(acc);
         return;
     }
 
