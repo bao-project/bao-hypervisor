@@ -29,6 +29,9 @@ extern volatile struct feinc* feinc_hw[PLAT_CPU_NUM];
 #define INTC2_EEIC_OFFSET_2 0x5000
 #define INTC2_OFFSET_MASK   0x7000
 
+/* the IMR registers the platform implements; the rest of the IMR array is reserved space */
+#define INTC2_PLAT_IMR_NUM  ((PLAT_MAX_INTERRUPTS + 31) / 32 - 1)
+
 #define INTC_EIBD_PEID_MASK (0x7UL)
 #define INTC_EIBD_HYP_MASK  (~INTC_EIBD_PEID_MASK)
 
@@ -92,8 +95,8 @@ static void emulate_intc_imr_access(struct emul_access* acc)
     unsigned long bot = offsetof(struct intc2, IMR);
     size_t reg_idx = (acc_intc2_offset - bot) / 4;
 
-    if ((acc_intc2_offset < bot) || (reg_idx >= INTC2_IMR_NUM)) {
-        /* the reserved space before or after the array */
+    if ((acc_intc2_offset < bot) || (reg_idx >= INTC2_PLAT_IMR_NUM)) {
+        /* the reserved space before or after the registers the platform implements */
         emul_arch_ignore_access(acc);
         return;
     }
