@@ -21,12 +21,18 @@ static spinlock_t console_lock = SPINLOCK_INITVAL;
 void console_init(void)
 {
     if (cpu_is_master()) {
-        if ((platform.console.base & PAGE_OFFSET_MASK) != 0) {
-            WARNING("console base must be page aligned\n");
+        /**
+         * The console may sit at an offset inside a page, but mappings must be page aligned. Map
+         * the pages that cover it and add the offset back.
+         */
+        paddr_t console_pa = ALIGN_FLOOR(platform.console.base, (paddr_t)PAGE_SIZE);
+        size_t console_off = platform.console.base & (paddr_t)PAGE_OFFSET_MASK;
+        vaddr_t console_va = mem_alloc_map_dev(&cpu()->as, SEC_HYP_GLOBAL, INVALID_VA, console_pa,
+            NUM_PAGES(console_off + sizeof(*uart)));
+        if (console_va == INVALID_VA) {
+            while (true) { }
         }
-
-        uart = (void*)mem_alloc_map_dev(&cpu()->as, SEC_HYP_GLOBAL, INVALID_VA,
-            platform.console.base, NUM_PAGES(sizeof(*uart)));
+        uart = (void*)(console_va + console_off);
 
         fence_sync_write();
 
