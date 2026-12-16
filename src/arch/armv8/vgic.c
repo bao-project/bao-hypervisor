@@ -1264,11 +1264,19 @@ static void vgic_handle_trapped_eoir(struct vcpu* vcpu)
         }
 
         spin_lock(&interrupt->lock);
-        interrupt->in_lr = false;
-        if (interrupt->id < GIC_MAX_SGIS) {
-            vgic_add_lr(vcpu, interrupt);
-        } else {
-            vgic_yield_ownership(vcpu, interrupt);
+        /**
+         * The interrupt may have been made pending again between the guest's EOI and this
+         * maintenance interrupt. It is then already in another LR and must stay tracked there.
+         */
+        bool relisted =
+            interrupt->in_lr && vgic_owns(vcpu, interrupt) && interrupt->lr != (size_t)lr_ind;
+        if (!relisted) {
+            interrupt->in_lr = false;
+            if (interrupt->id < GIC_MAX_SGIS) {
+                vgic_add_lr(vcpu, interrupt);
+            } else {
+                vgic_yield_ownership(vcpu, interrupt);
+            }
         }
         spin_unlock(&interrupt->lock);
         eisr = gich_get_eisr();
