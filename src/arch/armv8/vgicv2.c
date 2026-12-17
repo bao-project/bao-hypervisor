@@ -171,6 +171,7 @@ void vgic_init(struct vm* vm, const struct vgic_dscrp* vgic_dscrp)
         vm->arch.vgicd.interrupts[i].targets = 0;
         vm->arch.vgicd.interrupts[i].hw = false;
         vm->arch.vgicd.interrupts[i].in_lr = false;
+        vm->arch.vgicd.interrupts[i].in_spilled = false;
         vm->arch.vgicd.interrupts[i].enabled = false;
     }
 
@@ -196,6 +197,7 @@ void vgic_cpu_init(struct vcpu* vcpu)
         vcpu->arch.vgic_priv.interrupts[i].sgi.pend = 0;
         vcpu->arch.vgic_priv.interrupts[i].hw = false;
         vcpu->arch.vgic_priv.interrupts[i].in_lr = false;
+        vcpu->arch.vgic_priv.interrupts[i].in_spilled = false;
         vcpu->arch.vgic_priv.interrupts[i].enabled = false;
     }
 
