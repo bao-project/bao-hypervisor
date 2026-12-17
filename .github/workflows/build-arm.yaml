@@ -26,6 +26,13 @@ jobs:
             "",
             "CROSS_COMPILE=clang",
         ]
+        include:
+          - platform: agilex5
+            gic: GICV3
+            cross_compile: ""
+          - platform: agilex5
+            gic: GICV3
+            cross_compile: "CROSS_COMPILE=clang"
     steps:
       - uses: actions/checkout@v4
         with:
