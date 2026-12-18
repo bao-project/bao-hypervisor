@@ -151,7 +151,7 @@ void sync_exception_handler(void)
     unsigned long _scause = csrs_scause_read();
 
     if (!(csrs_hstatus_read() & HSTATUS_SPV)) {
-        internal_exception_handler(&cpu()->vcpu->regs.x[0]);
+        internal_exception_handler(((struct arch_regs*)csrs_sscratch_read())->x);
     }
 
     // TODO: Do we need to check call comes from VS-mode and not VU-mode or U-mode ?
