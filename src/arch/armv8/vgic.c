@@ -1069,8 +1069,25 @@ void vgic_inject_hw(struct vcpu* vcpu, irqid_t id)
     struct vgic_int* interrupt = vgic_get_int(vcpu, id, vcpu->id);
     spin_lock(&interrupt->lock);
     interrupt->owner = vcpu;
+
+    if (interrupt->in_lr) {
+        gic_lr_t lr_val;
+        if (gich_get_lr(interrupt, &lr_val) >= 0) {
+            /*
+             * LR entry is still live (Pending or Active). Do not clear it or
+             * add another slot with the same pINTID — the guest may already
+             * have ACK'd and be handling the interrupt. Clearing only in_lr
+             * used to let a second inject create a duplicate HW-linked LR
+             * (GICv3 UNPREDICTABLE).
+             */
+            spin_unlock(&interrupt->lock);
+            return;
+        }
+        /* Guest EOI already invalidated the HW slot; drop the stale flag. */
+        interrupt->in_lr = false;
+    }
+
     interrupt->state = PEND;
-    interrupt->in_lr = false;
     vgic_add_lr(vcpu, interrupt);
     spin_unlock(&interrupt->lock);
 }
