@@ -176,11 +176,6 @@ static void vm_init_ipc(struct vm* vm, const struct vm_config* vm_config)
             WARNING("Invalid shmem id in configuration. Ignored.\n");
             continue;
         }
-        size_t size = ipc->size;
-        if (ipc->size > shmem->size) {
-            size = shmem->size;
-            WARNING("Trying to map region to smaller shared memory. Truncated\n");
-        }
 
         if (DEFINED(PHYS_IRQS_ONLY)) {
             for (size_t j = 0; j < ipc->interrupt_num; j++) {
@@ -196,7 +191,7 @@ static void vm_init_ipc(struct vm* vm, const struct vm_config* vm_config)
 
         struct vm_mem_region reg = {
             .base = ipc->base,
-            .size = size,
+            .size = shmem->size,
             .place_phys = true,
             .phys = shmem->phys,
             .colors = shmem->colors,
@@ -244,11 +239,6 @@ static void vm_init_remio_dev(struct vm* vm, struct remio_dev* remio_dev)
         ERROR("Invalid shmem id (%zu) in the Remote I/O device (%zu) configuration\n",
             remio_dev->shmem.shmem_id, remio_dev->bind_key);
     }
-    size_t shmem_size = remio_dev->shmem.size;
-    if (shmem_size > shmem->size) {
-        shmem_size = shmem->size;
-        WARNING("Trying to map region to smaller shared memory. Truncated\n");
-    }
 
     if (DEFINED(PHYS_IRQS_ONLY)) {
         if (!interrupts_vm_assign(vm, remio_dev->interrupt)) {
@@ -262,7 +252,7 @@ static void vm_init_remio_dev(struct vm* vm, struct remio_dev* remio_dev)
 
     struct vm_mem_region reg = {
         .base = remio_dev->shmem.base,
-        .size = shmem_size,
+        .size = shmem->size,
         .place_phys = true,
         .phys = shmem->phys,
         .colors = shmem->colors,
