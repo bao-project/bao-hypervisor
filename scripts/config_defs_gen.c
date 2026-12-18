@@ -27,6 +27,18 @@ int main() {
         vcpu_num += config.vmlist[i].platform.cpu_num;
     }
 
+    /**
+     * A VM with no cpus is allowed, so that the null config (one empty VM, used to test the build)
+     * still builds. With an affinity, though, it would get a cpu that has no vcpu to run.
+     */
+    for (size_t i = 0; i < config.vmlist_size; i++) {
+        if (config.vmlist[i].platform.cpu_num == 0 && config.vmlist[i].cpu_affinity != 0) {
+            fprintf(stderr, "error: vm %zu has a cpu affinity but no cpus\n", i);
+            printf("#error \"vm %zu has a cpu affinity but no cpus\"\n", i);
+            return 1;
+        }
+    }
+
     printf("#define CONFIG_VM_NUM %ld\n", config.vmlist_size);
     printf("#define CONFIG_VCPU_NUM %ld\n", vcpu_num);
 
