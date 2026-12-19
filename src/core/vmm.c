@@ -31,18 +31,20 @@ static bool vmm_assign_vcpu(bool* master, vmid_t* vm_id)
     for (size_t i = 0; i < config.vmlist_size && !assigned; i++) {
         if (config.vmlist[i].cpu_affinity & (1UL << cpu()->id)) {
             spin_lock(&vm_assign[i].lock);
-            if (!vm_assign[i].master) {
-                vm_assign[i].master = true;
-                vm_assign[i].ncpus++;
-                vm_assign[i].cpus |= (1UL << cpu()->id);
-                *master = true;
-                assigned = true;
-                *vm_id = i;
-            } else if (vm_assign[i].ncpus < config.vmlist[i].platform.cpu_num) {
-                assigned = true;
-                vm_assign[i].ncpus++;
-                vm_assign[i].cpus |= (1UL << cpu()->id);
-                *vm_id = i;
+            if (vm_assign[i].ncpus < config.vmlist[i].platform.cpu_num) {
+                if (!vm_assign[i].master) {
+                    vm_assign[i].master = true;
+                    vm_assign[i].ncpus++;
+                    vm_assign[i].cpus |= (1UL << cpu()->id);
+                    *master = true;
+                    assigned = true;
+                    *vm_id = i;
+                } else {
+                    assigned = true;
+                    vm_assign[i].ncpus++;
+                    vm_assign[i].cpus |= (1UL << cpu()->id);
+                    *vm_id = i;
+                }
             }
             spin_unlock(&vm_assign[i].lock);
         }
