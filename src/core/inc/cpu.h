@@ -11,6 +11,7 @@
 #include <platform_defs.h>
 
 #include <spinlock.h>
+#include <fences.h>
 #include <mem.h>
 #include <circular_queue.h>
 
@@ -111,16 +112,16 @@ static inline void cpu_sync_init(struct cpu_synctoken* token, size_t n)
     token->lock = SPINLOCK_INITVAL;
     token->n = n;
     token->count = 0;
+    fence_ord_write();
     token->ready = true;
 }
 
 static inline void cpu_sync_barrier(struct cpu_synctoken* token)
 {
-    // TODO: no fence/barrier needed in this function?
-
     size_t next_count = 0;
 
     while (!token->ready) { }
+    fence_ord_read();
 
     spin_lock(&token->lock);
     token->count++;
@@ -135,6 +136,7 @@ static inline void cpu_sync_and_clear_msgs(struct cpu_synctoken* token)
     size_t next_count = 0;
 
     while (!token->ready) { }
+    fence_ord_read();
 
     spin_lock(&token->lock);
     token->count++;
