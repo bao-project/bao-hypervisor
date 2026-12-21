@@ -228,6 +228,7 @@ copy_data:
 .global boot_cache_invalidate
 boot_cache_invalidate:
     mcr p15, 2, r0, c0, c0, 0 // write CSSELR (cache size selection)
+    isb // Synchronize CSSELR before reading CCSIDR.
     mrc p15, 1, r4, c0, c0, 0 // read CCSIDR (cache size id)
     and r1, r4, #0x7
     add r1, r1, #0x4 // r1 = cache line size
