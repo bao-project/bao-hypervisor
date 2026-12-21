@@ -63,8 +63,6 @@ struct cpu {
 
 _Static_assert((STACK_SIZE % SP_ALIGNMENT) == 0, "STACK_SIZE must be a multiple of SP_ALIGNMENT");
 
-void cpu_send_msg(cpuid_t cpu, struct cpu_msg* msg);
-
 typedef void (*cpu_msg_handler_t)(uint32_t event, uint64_t data);
 
 #define CPU_MSG_HANDLER(handler, handler_id)                           \
@@ -82,7 +80,7 @@ struct cpu_synctoken {
 extern struct cpu_synctoken cpu_glb_sync;
 
 void cpu_init(cpuid_t cpu_id);
-void cpu_send_msg(cpuid_t cpu, struct cpu_msg* msg);
+bool cpu_send_msg(cpuid_t cpu, struct cpu_msg* msg);
 bool cpu_get_msg(struct cpu_msg* msg);
 void cpu_msg_handler(void);
 void cpu_msg_set_handler(cpuid_t id, cpu_msg_handler_t handler);
