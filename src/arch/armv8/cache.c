@@ -67,6 +67,7 @@ void cache_arch_enumerate(struct cache* dscrp)
         if (dscrp->type[lvl] != INSTRUCTION) {
             csselr = bit_clear(csselr, CSSELR_IND_BIT);
             sysreg_csselr_el1_write(csselr);
+            ISB(); // Synchronize CSSELR before reading CCSIDR.
             ccsidr = sysreg_ccsidr_el1_read();
 
             dscrp->line_size[lvl][0] = 1UL
@@ -83,6 +84,7 @@ void cache_arch_enumerate(struct cache* dscrp)
         if (dscrp->type[lvl] == SEPARATE || dscrp->type[lvl] == INSTRUCTION) {
             csselr = bit_set(csselr, CSSELR_IND_BIT);
             sysreg_csselr_el1_write(csselr);
+            ISB(); // Synchronize CSSELR before reading CCSIDR.
             ccsidr = sysreg_ccsidr_el1_read();
 
             dscrp->line_size[lvl][1] = 1UL

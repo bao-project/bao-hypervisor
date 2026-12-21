@@ -203,6 +203,7 @@ boot_clear:
 .global boot_cache_invalidate
 boot_cache_invalidate:
 	msr csselr_el1, x0
+	isb // Synchronize CSSELR before reading CCSIDR.
 	mrs x4, ccsidr_el1 // read cache size id.
 	and x1, x4, #0x7
 	add x1, x1, #0x4 // x1 = cache line size.
