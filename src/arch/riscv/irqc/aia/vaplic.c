@@ -717,6 +717,13 @@ static void vaplic_set_sourcecfg(struct vcpu* vcpu, irqid_t intp_id, uint32_t ne
             vaplic->target[intp_id] = 0;
         } else {
             SET_INTP_REG(vaplic->active, intp_id);
+            /**
+             * Deliver an interrupt the hypervisor injected while the source was still inactive.
+             */
+            if (GET_INTP_REG(vaplic->deferred, intp_id) != 0U) {
+                CLR_INTP_REG(vaplic->deferred, intp_id);
+                SET_INTP_REG(vaplic->ip, intp_id);
+            }
         }
         vaplic_update_hart(vcpu, vaplic_get_hart_index(vcpu, intp_id), intp_id);
     }
@@ -1251,6 +1258,13 @@ void vaplic_inject(struct vcpu* vcpu, irqid_t intp_id)
     /** If the intp was successfully injected, update the heart line. */
     if (vaplic_set_pend(vcpu, intp_id)) {
         vaplic_update_hart(vcpu, vaplic_get_hart_index(vcpu, intp_id), intp_id);
+    } else if (vaplic_intp_valid(intp_id) && !vaplic_get_hw(vcpu, intp_id) &&
+        !vaplic_get_active(vcpu, intp_id)) {
+        /**
+         * The guest has not configured this source yet. A device would keep its line asserted
+         * until served, so remember the interrupt and deliver it once the source becomes active.
+         */
+        SET_INTP_REG(vaplic->deferred, intp_id);
     }
     spin_unlock(&vaplic->lock);
 }
