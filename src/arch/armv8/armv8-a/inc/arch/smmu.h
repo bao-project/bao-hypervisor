@@ -8,7 +8,7 @@
 
 /*
  * Version-selecting shim. The platform's SMMU_VERSION (default 2, see
- * arch/armv8/arch.mk) picks the concrete driver header. Both headers must
+ * arch/armv8/Kconfig) picks the concrete driver header. Both headers must
  * provide `typedef deviceid_t streamid_t;` so the generic platform/vm/iommu
  * structures compile regardless of the selected version.
  */
