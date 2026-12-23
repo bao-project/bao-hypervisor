@@ -12,6 +12,7 @@
 #include <interrupts.h>
 #include <vm.h>
 #include <platform.h>
+#include <fences.h>
 
 extern volatile struct gicd_hw* gicd;
 extern spinlock_t gicd_lock;
@@ -111,6 +112,18 @@ void gic_cpu_init()
     }
 
     gicc_init();
+}
+
+void gic_cpu_disable(void)
+{
+    /* The CPU interfaces are MMIO, only mapped once the master runs gic_map_mmio(). */
+    if (gich != NULL) {
+        gich->HCR &= ~GICH_HCR_En_BIT;
+    }
+    if (gicc != NULL) {
+        gicc->CTLR &= ~(uint32_t)GICC_CTLR_EN_BIT;
+    }
+    fence_sync();
 }
 
 void gic_map_mmio()

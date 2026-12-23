@@ -8,6 +8,7 @@
 #include <platform.h>
 #include <arch/sysregs.h>
 #include <arch/core_impl.h>
+#include <arch/gic.h>
 
 cpuid_t CPU_MASTER __attribute__((section(".datanocopy")));
 
@@ -52,4 +53,14 @@ void cpu_arch_powerdown()
                      "b cpu_powerdown_wakeup\n\r" ::"r"(&cpu()->stack[STACK_SIZE]));
 
     ERROR("returned from powerdown wake up\n");
+}
+
+_Noreturn void cpu_arch_halt(void)
+{
+    /* WFI ends on a pending interrupt even with PSTATE.I set, so turn off the GIC interfaces. */
+    gic_cpu_disable();
+
+    while (true) {
+        __asm__ volatile("wfi" ::: "memory");
+    }
 }

@@ -86,3 +86,11 @@ void cpu_arch_powerdown()
     reset_stack_and_jump(&cpu()->stack[STACK_SIZE], cpu_powerdown_wakeup);
     ERROR("returned from powerdown wake up\n");
 }
+
+_Noreturn void cpu_arch_halt(void)
+{
+    /* SNOOZE only pauses for the SNZCFG period, so snooze again. */
+    while (true) {
+        snooze();
+    }
+}

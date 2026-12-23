@@ -396,6 +396,7 @@ extern size_t NUM_LRS;
 
 void gic_init(void);
 void gic_cpu_init(void);
+void gic_cpu_disable(void);
 void gic_map_mmio(void);
 void gic_handle(void);
 void gic_send_sgi(cpuid_t cpu_target, irqid_t sgi_num);
