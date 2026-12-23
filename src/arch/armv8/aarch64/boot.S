@@ -53,9 +53,10 @@ _reset_handler:
     str x1, [x2] // store image load address in img_addr
 
 	/*
-	 * Install vector table physical address early, in case exception occurs during this
-	 * initialization.
+	 * Clear tpidr_el2 before installing the early vector table so an early boot trap sees a
+	 * known zero CPU pointer instead of an architecturally UNKNOWN reset value.
 	 */
+	msr	tpidr_el2, xzr
 	adr	x3, _hyp_vector_table
 	msr	VBAR_EL2, x3
 
