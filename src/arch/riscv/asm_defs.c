@@ -12,6 +12,8 @@ __attribute__((used)) static void cpu_defines(void)
 {
     DEFINE_SIZE(CPU_SIZE, struct cpu);
 
+    DEFINE_OFFSET(CPU_HYP_TRAP_DEPTH_OFF, struct cpu, hyp_trap_depth);
+
     DEFINE_OFFSET(CPU_STACK_OFF, struct cpu, stack);
     DEFINE_SIZE(CPU_STACK_SIZE, ((struct cpu*)NULL)->stack);
 
