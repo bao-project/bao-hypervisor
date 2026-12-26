@@ -1,0 +1,25 @@
+name: Build
+
+# Builds only what a change touches: the jobs are laid out by the workflow of
+# bao-ci from "make plan" (see the plan rule in the Makefile).
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  build:
+    uses: bao-project/bao-ci/.github/workflows/build.yml@feat/plan
