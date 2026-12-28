@@ -11,6 +11,12 @@
 #include <string.h>
 #include <config.h>
 
+/**
+ * Where a trap taken before a hart runs its first vcpu saves the registers. boot.S points sscratch
+ * at the hart's entry.
+ */
+struct arch_regs vcpu_arch_boot_regs[PLAT_CPU_NUM];
+
 void vm_arch_init(struct vm* vm, const struct vm_config* vm_config)
 {
     paddr_t root_pt_pa;
@@ -36,7 +42,7 @@ void vcpu_arch_reset(struct vcpu* vcpu, vaddr_t entry)
 {
     memset(&vcpu->regs, 0, sizeof(struct arch_regs));
 
-    csrs_sscratch_write((uintptr_t)vcpu);
+    csrs_sscratch_write((uintptr_t)&vcpu->regs);
 
     vcpu->regs.hstatus = HSTATUS_SPV | (1ULL << HSTATUS_VGEIN_OFF);
 

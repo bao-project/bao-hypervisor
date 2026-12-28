@@ -111,10 +111,10 @@ FUNC(_reset_handler)
     LD_SYM  s6, _extra_allocated_phys_mem_sym
 
     /**
-     * Setup stvec early. In case of we cause an exception in this boot code we end up at a known
-     * place.
+     * Setup stvec early. Until the hart runs in the virtual address space there is no place to save
+     * the registers of a trap, so an exception in this boot code parks the hart.
      */
-    la      t0, _hyp_trap_vector
+    la      t0, _boot_park
     and     t0, t0, ~STVEC_MODE_MSK
     or      t0, t0, STVEC_MODE_DIRECT
     csrw    stvec, t0
@@ -296,6 +296,16 @@ _enter_vas:
 	/* Remove temporary mapping - the L1 page holding it leaks */
 	/* TODO: clear TLB entries for this mapping */
 
+    /**
+     * Point sscratch at this hart's boot register area, so that a trap taken before the hart runs
+     * its first vcpu has a place to save the registers and reaches the abort dump.
+     */
+    la      t0, vcpu_arch_boot_regs
+    li      t1, VCPU_REGS_SIZE
+    mul     t1, t1, a0
+    add     t0, t0, t1
+    csrw    sscratch, t0
+
     /* now set stvec in virtual address space */
     la      t0, _hyp_trap_vector
     and     t0, t0, ~STVEC_MODE_MSK
@@ -344,3 +354,8 @@ clear:
     add a3, a3, 1
     blt a3, a4, clear
     ret
+
+.balign 4
+_boot_park:
+    wfi
+    j   _boot_park
