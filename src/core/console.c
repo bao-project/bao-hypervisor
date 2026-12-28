@@ -41,8 +41,14 @@ void console_init(void)
 
 void console_write(const char* buf, size_t n)
 {
-    while (!console_ready)
-        ;
+    /**
+     * Nothing can be printed before console_init() maps the UART. Waiting for it would hang the
+     * master, which is the CPU that sets it up, so the output is dropped instead.
+     */
+    if (!console_ready) {
+        return;
+    }
+
     for (size_t i = 0; i < n; i++) {
         if (buf[i] == '\n') {
             uart_putc(uart, '\r');
