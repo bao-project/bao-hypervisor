@@ -22,7 +22,6 @@
  */
 struct remio_shmem {
     paddr_t base;    /**< Shared memory base address */
-    size_t size;     /**< Shared memory size */
     size_t shmem_id; /**< Shared memory ID */
 };
 

@@ -399,7 +399,6 @@ void remio_init(void)
     /** Check if the shared memory regions are correctly configured */
     list_foreach (remio_device_list, struct remio_device, dev) {
         if (dev->config.backend.shmem.base != dev->config.frontend.shmem.base ||
-            dev->config.backend.shmem.size != dev->config.frontend.shmem.size ||
             dev->config.backend.shmem.shmem_id != dev->config.frontend.shmem.shmem_id) {
             ERROR("Invalid shared memory region configuration for Remote I/O device %zu.\n"
                   "The frontend and backend shared memory regions must be the aligned.",

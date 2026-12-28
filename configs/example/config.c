@@ -82,7 +82,6 @@ struct config config = {
                 .ipcs = (struct ipc[]) {
                     {
                         .base = 0x80100000,
-                        .size = 0x1000,
                         .shmem_id = 0,
                         .interrupt_num = 1,
                         .interrupts = (irqid_t[]) {42}
@@ -147,7 +146,6 @@ struct config config = {
                 .ipcs = (struct ipc[]) {
                     {
                         .base = 0x90000000,
-                        .size = 0x1000,
                         .shmem_id = 0,
                         .interrupt_num = 1,
                         .interrupts = (irqid_t[]) {112}

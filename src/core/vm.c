@@ -176,11 +176,6 @@ static void vm_init_ipc(struct vm* vm, const struct vm_config* vm_config)
             WARNING("Invalid shmem id in configuration. Ignored.\n");
             continue;
         }
-        size_t size = ipc->size;
-        if (ipc->size > shmem->size) {
-            size = shmem->size;
-            WARNING("Trying to map region to smaller shared memory. Truncated\n");
-        }
 
         if (DEFINED(PHYS_IRQS_ONLY)) {
             for (size_t j = 0; j < ipc->interrupt_num; j++) {
@@ -196,7 +191,7 @@ static void vm_init_ipc(struct vm* vm, const struct vm_config* vm_config)
 
         struct vm_mem_region reg = {
             .base = ipc->base,
-            .size = size,
+            .size = shmem->size,
             .place_phys = true,
             .phys = shmem->phys,
             .colors = shmem->colors,
@@ -237,17 +232,32 @@ static void vm_init_dev(struct vm* vm, const struct vm_config* vm_config)
     }
 }
 
+/**
+ * Remote I/O devices of a VM may use the same shared memory region, e.g. when the frontend
+ * allocates the virtqueues and buffers of all of its devices from a single pool. The region is
+ * mapped only once, along with the first device that names it.
+ */
+static bool vm_remio_shmem_is_mapped(struct vm* vm, struct remio_dev* remio_dev)
+{
+    bool mapped = false;
+
+    for (struct remio_dev* dev = vm->remio_devs; dev < remio_dev; dev++) {
+        if (dev->shmem.shmem_id == remio_dev->shmem.shmem_id &&
+            dev->shmem.base == remio_dev->shmem.base) {
+            mapped = true;
+            break;
+        }
+    }
+
+    return mapped;
+}
+
 static void vm_init_remio_dev(struct vm* vm, struct remio_dev* remio_dev)
 {
     struct shmem* shmem = shmem_get(remio_dev->shmem.shmem_id);
     if (shmem == NULL) {
         ERROR("Invalid shmem id (%zu) in the Remote I/O device (%zu) configuration\n",
             remio_dev->shmem.shmem_id, remio_dev->bind_key);
-    }
-    size_t shmem_size = remio_dev->shmem.size;
-    if (shmem_size > shmem->size) {
-        shmem_size = shmem->size;
-        WARNING("Trying to map region to smaller shared memory. Truncated\n");
     }
 
     if (DEFINED(PHYS_IRQS_ONLY)) {
@@ -260,15 +270,17 @@ static void vm_init_remio_dev(struct vm* vm, struct remio_dev* remio_dev)
     shmem->cpu_masters |= (1UL << cpu()->id);
     spin_unlock(&shmem->lock);
 
-    struct vm_mem_region reg = {
-        .base = remio_dev->shmem.base,
-        .size = shmem_size,
-        .place_phys = true,
-        .phys = shmem->phys,
-        .colors = shmem->colors,
-    };
+    if (!vm_remio_shmem_is_mapped(vm, remio_dev)) {
+        struct vm_mem_region reg = {
+            .base = remio_dev->shmem.base,
+            .size = shmem->size,
+            .place_phys = true,
+            .phys = shmem->phys,
+            .colors = shmem->colors,
+        };
 
-    vm_map_mem_region(vm, &reg);
+        vm_map_mem_region(vm, &reg);
+    }
 
     if (remio_dev->type == REMIO_DEV_FRONTEND) {
         struct emul_mem* emu = &remio_dev->emul;
