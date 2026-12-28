@@ -44,7 +44,7 @@ void ir_init_ipi(void)
         prot_set_state(&ir_int->PROTTOS[i], PROT_STATE_CONFIG);
         ir_int->GPSRG[HYP_GPSR_GROUP].SWCACCEN[i] =
             (IR_SWCACCEN_VM_CTRL_MASK << IR_SWCACCEN_VM_PRS_CTRL_OFFSET) |
-            (IR_SWCACCEN_VM0_MASK << IR_SWCACCEN_VM_OFFSET) | (IR_SWCACCEN_CPUx_MASK << i);
+            (ACCESSEN_VM_MASK(HYP_VMID) << IR_SWCACCEN_VM_OFFSET) | ACCESSEN_CPU_MASK(i);
         prot_set_state(&ir_int->PROTTOS[i], PROT_STATE_RUN);
 
         IR_SRC_SET_SRE(ir_src->SRC[IPI_CPU_MSG + i], 1UL);
