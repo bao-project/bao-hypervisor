@@ -20,6 +20,7 @@ struct vaplic {
     uint32_t hw[APLIC_MAX_INTERRUPTS / 32];
     uint32_t active[APLIC_MAX_INTERRUPTS / 32];
     uint32_t ip[APLIC_MAX_INTERRUPTS / 32];
+    uint32_t deferred[APLIC_MAX_INTERRUPTS / 32];
     uint32_t ie[APLIC_MAX_INTERRUPTS / 32];
     uint32_t target[APLIC_MAX_INTERRUPTS];
     BITMAP_ALLOC(idelivery, APLIC_DOMAIN_NUM_HARTS);
