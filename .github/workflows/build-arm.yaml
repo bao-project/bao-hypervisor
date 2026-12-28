@@ -28,10 +28,10 @@ jobs:
         ]
         include:
           - platform: agilex5
-            gic: GICV3
+            gic: ""
             cross_compile: ""
           - platform: agilex5
-            gic: GICV3
+            gic: ""
             cross_compile: "CROSS_COMPILE=clang"
     steps:
       - uses: actions/checkout@v4
@@ -39,5 +39,6 @@ jobs:
           submodules: recursive
       - uses: ./.github/actions/bao-container-run
         with:
-          run: make PLATFORM=${{ matrix.platform }} GIC_VERSION=${{ matrix.gic }}
-            CONFIG=null ${{ matrix.cross_compile }}
+          run: printf '${{ matrix.gic && format('CONFIG_{0}=y\n', matrix.gic) || '' }}'
+            > configs/null/defconfig &&
+            make PLATFORM=${{ matrix.platform }} CONFIG=null ${{ matrix.cross_compile }}
