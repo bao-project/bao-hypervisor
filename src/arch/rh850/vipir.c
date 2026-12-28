@@ -5,6 +5,7 @@
 
 #include <vipir.h>
 #include <emul.h>
+#include <emul_utils.h>
 #include <vm.h>
 #include <cpu.h>
 #include <ipir.h>
@@ -27,8 +28,9 @@ static bool vipir_emul_handler(struct emul_access* acc)
     struct vm* vm = vcpu->vm;
 
     if (acc->width != 1) {
-        /* only 8bit aligment allowed */
-        return false;
+        /* the registers can only be accessed in 8-bit units */
+        emul_arch_ignore_access(acc);
+        return true;
     }
 
     volatile uint8_t* tgt_reg = NULL;
@@ -47,7 +49,15 @@ static bool vipir_emul_handler(struct emul_access* acc)
         pe_idx = vm_translate_to_pcpuid(vm, virt_peid);
     }
 
-    spin_lock(&ipir_lock[pe_idx][chan_idx]);
+    /**
+     * No such channel or vcpu, or the reserved space between the calling cpu's own channels and
+     * the first per-cpu block: a load reads 0, a bit operation finds the bit clear.
+     */
+    if ((chan_idx >= IPIR_NUM_CHANNELS) || (pe_idx >= PLAT_CPU_NUM) ||
+        (self && (acc_offset >= sizeof(ipir->self)))) {
+        emul_arch_ignore_access(acc);
+        return true;
+    }
 
     switch (acc_offset & IPIR_REG_OFFSET_MASK) {
         case offsetof(struct ipir_chann, IPInEN):
@@ -69,19 +79,31 @@ static bool vipir_emul_handler(struct emul_access* acc)
             tgt_reg = NULL;
     }
 
-    if ((chan_idx != IPI_HYP_IRQ_ID) && (tgt_reg != NULL)) {
-        if (emul_arch_is_bwop(&acc->arch)) {
-            acc->arch.bit = (uint8_t)vm_translate_to_pcpuid(vm, acc->arch.bit);
-            *tgt_reg = emul_arch_bwop_emul_acc(&acc->arch, *tgt_reg);
-        } else if (acc->write) {
-            unsigned long val = (uint8_t)vcpu_readreg(vcpu, acc->reg);
-            val = (uint8_t)vm_translate_to_pcpu_mask(vm, val, PLAT_CPU_NUM);
-            *tgt_reg = (uint8_t)((*tgt_reg & ~vm->cpus) | (val & vm->cpus));
+    /* the channel of the hypervisor, or the reserved space between a channel's registers */
+    if ((chan_idx == IPI_HYP_IRQ_ID) || (tgt_reg == NULL)) {
+        emul_arch_ignore_access(acc);
+        return true;
+    }
+
+    spin_lock(&ipir_lock[pe_idx][chan_idx]);
+
+    if (emul_arch_is_bwop(&acc->arch)) {
+        cpuid_t pcpu = vm_translate_to_pcpuid(vm, acc->arch.bit);
+        if (pcpu == INVALID_CPUID) {
+            /* a bit for a vcpu the vm does not have reads as clear */
+            emul_arch_ignore_access(acc);
         } else {
-            uint8_t val = *tgt_reg;
-            val = (uint8_t)vm_translate_to_vcpu_mask(vm, val, PLAT_CPU_NUM);
-            vcpu_writereg(vcpu, acc->reg, val);
+            acc->arch.bit = (uint8_t)pcpu;
+            emul_arch_bwop_emul_acc(&acc->arch, tgt_reg);
         }
+    } else if (acc->write) {
+        unsigned long val = (uint8_t)vcpu_readreg(vcpu, acc->reg);
+        val = (uint8_t)vm_translate_to_pcpu_mask(vm, val, PLAT_CPU_NUM);
+        *tgt_reg = (uint8_t)((*tgt_reg & ~vm->cpus) | (val & vm->cpus));
+    } else {
+        uint8_t val = *tgt_reg;
+        val = (uint8_t)vm_translate_to_vcpu_mask(vm, val, PLAT_CPU_NUM);
+        vcpu_writereg(vcpu, acc->reg, val);
     }
 
     spin_unlock(&ipir_lock[pe_idx][chan_idx]);

@@ -4,6 +4,7 @@
  */
 
 #include <emul.h>
+#include <emul_utils.h>
 #include <interrupts.h>
 #include <platform.h>
 #include <vm.h>
@@ -19,11 +20,17 @@ extern volatile struct eint* eint_hw;
 extern volatile struct fenc* fenc_hw;
 extern volatile struct feinc* feinc_hw[PLAT_CPU_NUM];
 
+/* the 4 KB block of each register array; the EIBD and EEIC arrays span two blocks each */
 #define INTC2_EIC_OFFSET    0x0000
 #define INTC2_IMR_OFFSET    0x1000
 #define INTC2_EIBD_OFFSET   0x2000
+#define INTC2_EIBD_OFFSET_2 0x3000
 #define INTC2_EEIC_OFFSET   0x4000
+#define INTC2_EEIC_OFFSET_2 0x5000
 #define INTC2_OFFSET_MASK   0x7000
+
+/* the IMR registers the platform implements; the rest of the IMR array is reserved space */
+#define INTC2_PLAT_IMR_NUM  ((PLAT_MAX_INTERRUPTS + 31) / 32 - 1)
 
 #define INTC_EIBD_PEID_MASK (0x7UL)
 #define INTC_EIBD_HYP_MASK  (~INTC_EIBD_PEID_MASK)
@@ -41,14 +48,15 @@ static void emulate_intc_eic_access(struct emul_access* acc)
     struct vcpu* vcpu = cpu()->vcpu;
     struct vm* vm = vcpu->vm;
 
-    if (acc->width > 2) {
-        /* ignore access */
-        return;
-    }
-
     size_t acc_intc2_offset = acc->addr - (unsigned long)intc2_hw;
     unsigned long bot = offsetof(struct intc2, EIC);
     size_t reg_idx = (acc_intc2_offset - bot) / 2;
+
+    if ((acc->width > 2) || (acc_intc2_offset < bot)) {
+        /* wider than the 16-bit register, or the reserved space before the array */
+        emul_arch_ignore_access(acc);
+        return;
+    }
 
     unsigned long mask = BIT_MASK(0, acc->width * 8);
     size_t addr_off = acc->addr & 0x1UL;
@@ -58,7 +66,7 @@ static void emulate_intc_eic_access(struct emul_access* acc)
     if (vm_has_interrupt(vm, int_id)) {
         if (emul_arch_is_bwop(&acc->arch)) {
             volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
-            *byte_addr = emul_arch_bwop_emul_acc(&acc->arch, *byte_addr);
+            emul_arch_bwop_emul_acc(&acc->arch, byte_addr);
         } else if (acc->write) {
             unsigned long val = vcpu_readreg(vcpu, acc->reg);
             *tgt_reg = (uint16_t)(((val & mask) << (addr_off * 8)) |
@@ -73,8 +81,8 @@ static void emulate_intc_eic_access(struct emul_access* acc)
 
             vcpu_writereg(vcpu, acc->reg, val);
         }
-    } else if (!acc->write) {
-        vcpu_writereg(vcpu, acc->reg, 0);
+    } else {
+        emul_arch_ignore_access(acc);
     }
 }
 
@@ -87,51 +95,84 @@ static void emulate_intc_imr_access(struct emul_access* acc)
     unsigned long bot = offsetof(struct intc2, IMR);
     size_t reg_idx = (acc_intc2_offset - bot) / 4;
 
-    unsigned long mask = BIT_MASK(0, acc->width * 8);
+    if ((acc_intc2_offset < bot) || (reg_idx >= INTC2_PLAT_IMR_NUM)) {
+        /* the reserved space before or after the registers the platform implements */
+        emul_arch_ignore_access(acc);
+        return;
+    }
+
+    unsigned long width_mask = BIT_MASK(0, acc->width * 8);
     size_t addr_off = acc->addr & 0x3UL;
-    irqid_t first_imr_int = 0;
+    unsigned long shift = addr_off * 8;
+    irqid_t first_imr_int = (irqid_t)(reg_idx * 32) + 32;
     volatile uint32_t* tgt_reg = &(intc2_hw->IMR[reg_idx]);
 
-    first_imr_int = reg_idx * 32;
-    first_imr_int += 32;
-
     if (emul_arch_is_bwop(&acc->arch)) {
-        volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
-        *byte_addr = emul_arch_bwop_emul_acc(&acc->arch, *byte_addr);
-    } else if (acc->write) {
-        unsigned long val = vcpu_readreg(vcpu, acc->reg);
-        unsigned long write_val = *tgt_reg;
+        /* a bit instruction touches the mask bit of one interrupt, which the VM must own */
+        irqid_t int_id = first_imr_int + (irqid_t)shift + acc->arch.bit;
 
-        for (unsigned int i = 0; i < 32; i++) {
-            if (!vm_has_interrupt(vm, i + first_imr_int)) {
-                continue;
-            }
-            if ((1UL << i) & val) {
-                write_val |= (1UL << i);
-            } else {
-                write_val &= ~(1UL << i);
-            }
+        if (vm_has_interrupt(vm, int_id)) {
+            volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
+            emul_arch_bwop_emul_acc(&acc->arch, byte_addr);
+        } else {
+            emul_arch_ignore_access(acc);
         }
-        *tgt_reg = ((write_val & mask) << (addr_off * 8)) | (*tgt_reg & ~(mask << (addr_off * 8)));
     } else {
-        unsigned long val = 0;
-
+        /* a load or a store only sees, and only changes, the mask bits of the VM's interrupts */
+        unsigned long owned = 0;
         for (unsigned int i = 0; i < 32; i++) {
-            if (!vm_has_interrupt(vm, i + first_imr_int)) {
-                continue;
-            }
-            unsigned int imr_val = *tgt_reg;
-            if ((1UL << i) & imr_val) {
-                val |= (1UL << i);
+            if (vm_has_interrupt(vm, first_imr_int + i)) {
+                owned |= (1UL << i);
             }
         }
 
-        val = (val >> (addr_off * 8)) & mask;
-        if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
-            val |= ~mask;
+        if (acc->write) {
+            unsigned long val = vcpu_readreg(vcpu, acc->reg) << shift;
+            unsigned long write_mask = (width_mask << shift) & owned;
+
+            *tgt_reg = (*tgt_reg & ~write_mask) | (val & write_mask);
+        } else {
+            unsigned long val = ((*tgt_reg & owned) >> shift) & width_mask;
+
+            if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
+                val |= ~width_mask;
+            }
+            vcpu_writereg(vcpu, acc->reg, val);
         }
-        vcpu_writereg(vcpu, acc->reg, val);
     }
+}
+
+/**
+ * The EIBD register as the guest sees it: the PEID field holds the vcpu the interrupt is bound to
+ * and every other field reads zero. The remaining fields (GM, GPID, CST, BCP) say which VM owns
+ * the interrupt and how it is delivered, and belong to the hypervisor.
+ */
+static unsigned long vintc2_eibd_read(struct vm* vm, volatile uint32_t* tgt_reg)
+{
+    unsigned long phys_peid = *tgt_reg & INTC_EIBD_PEID_MASK;
+    unsigned long virt_peid = vm_translate_to_vcpuid(vm, phys_peid);
+
+    if (virt_peid == INVALID_CPUID) {
+        ERROR("Inconsistent state in intc2\n");
+    }
+
+    return virt_peid & INTC_EIBD_PEID_MASK;
+}
+
+/**
+ * Store a guest's value of the EIBD register: only the PEID field is taken from it, translated to
+ * the physical cpu; the fields of the hypervisor are kept.
+ */
+static void vintc2_eibd_write(struct vm* vm, volatile uint32_t* tgt_reg, unsigned long val)
+{
+    unsigned long phys_peid = vm_translate_to_pcpuid(vm, val & INTC_EIBD_PEID_MASK);
+
+    if (phys_peid == INVALID_CPUID) {
+        /* in case the vcpu_id is invalid sanitize the write by using the first vcpu */
+        phys_peid = vm_translate_to_pcpuid(vm, 0);
+    }
+
+    *tgt_reg = (*tgt_reg & INTC_EIBD_HYP_MASK) | (phys_peid & INTC_EIBD_PEID_MASK);
 }
 
 static void emulate_intc_eibd_access(struct emul_access* acc)
@@ -143,45 +184,50 @@ static void emulate_intc_eibd_access(struct emul_access* acc)
     unsigned long bot = offsetof(struct intc2, EIBD);
     size_t reg_idx = (acc_intc2_offset - bot) / 4;
 
+    if (acc_intc2_offset < bot) {
+        /* the reserved space before the array */
+        emul_arch_ignore_access(acc);
+        return;
+    }
+
     unsigned long mask = BIT_MASK(0, acc->width * 8);
-    size_t addr_off = acc->addr & 0x3UL;
-    irqid_t int_id = 0;
+    unsigned long shift = (acc->addr & 0x3UL) * 8;
     volatile uint32_t* tgt_reg = &(intc2_hw->EIBD[reg_idx]);
-    int_id = reg_idx + 32;
+    irqid_t int_id = reg_idx + 32;
 
-    if (vm_has_interrupt(vm, int_id)) {
-        if (emul_arch_is_bwop(&acc->arch)) {
-            volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
-            *byte_addr = emul_arch_bwop_emul_acc(&acc->arch, *byte_addr);
-        } else if (acc->write) {
-            unsigned long val = vcpu_readreg(vcpu, acc->reg);
-            unsigned long virt_peid = val & 0x7UL;
-            unsigned long phys_peid = vm_translate_to_pcpuid(vm, virt_peid);
-            if (phys_peid == INVALID_CPUID) {
-                /* in case the vcpu_id is invalid sanitize the write by using the first vcpu */
-                phys_peid = vm_translate_to_pcpuid(vm, 0);
-            }
-            val = (*tgt_reg & INTC_EIBD_HYP_MASK) | (phys_peid & INTC_EIBD_PEID_MASK);
-            *tgt_reg = ((val & mask) << (addr_off * 8)) | (*tgt_reg & ~(mask << (addr_off * 8)));
+    if (!vm_has_interrupt(vm, int_id)) {
+        emul_arch_ignore_access(acc);
+        return;
+    }
+
+    /**
+     * Every access is emulated on the guest's view of the register, never on the register itself.
+     * Only the first byte of that view holds anything: the PEID field. The other bytes read zero
+     * and ignore writes.
+     */
+    if (emul_arch_is_bwop(&acc->arch)) {
+        if (shift != 0) {
+            emul_arch_ignore_access(acc);
         } else {
-            unsigned long val = *tgt_reg;
-            unsigned long phys_peid = val & 0x7UL;
-            unsigned long virt_peid = vm_translate_to_vcpuid(vm, phys_peid);
-            if (virt_peid == INVALID_CPUID) {
-                ERROR("Inconsistent state in intc2\n");
-            } else {
-                val = (virt_peid & INTC_EIBD_PEID_MASK);
-            }
+            uint8_t byte = (uint8_t)vintc2_eibd_read(vm, tgt_reg);
 
-            val = (val >> (addr_off * 8)) & mask;
-            if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
-                val |= ~mask;
+            emul_arch_bwop_emul_acc(&acc->arch, &byte);
+            if (acc->arch.bwop != EMUL_ARCH_BWOP_TST1) {
+                vintc2_eibd_write(vm, tgt_reg, byte);
             }
-
-            vcpu_writereg(vcpu, acc->reg, val);
         }
-    } else if (!acc->write) {
-        vcpu_writereg(vcpu, acc->reg, 0);
+    } else if (acc->write) {
+        if (shift == 0) {
+            vintc2_eibd_write(vm, tgt_reg, vcpu_readreg(vcpu, acc->reg));
+        }
+    } else {
+        unsigned long val = (vintc2_eibd_read(vm, tgt_reg) >> shift) & mask;
+
+        if (acc->sign_ext && (1UL << (acc->width * 8 - 1) & val)) {
+            val |= ~mask;
+        }
+
+        vcpu_writereg(vcpu, acc->reg, val);
     }
 }
 
@@ -194,6 +240,12 @@ static void emulate_intc_eeic_access(struct emul_access* acc)
     unsigned long bot = offsetof(struct intc2, EEIC);
     size_t reg_idx = (acc_intc2_offset - bot) / 4;
 
+    if (acc_intc2_offset < bot) {
+        /* the reserved space before the array */
+        emul_arch_ignore_access(acc);
+        return;
+    }
+
     unsigned long mask = BIT_MASK(0, acc->width * 8);
     size_t addr_off = acc->addr & 0x3UL;
     volatile uint32_t* tgt_reg = &(intc2_hw->EEIC[reg_idx]);
@@ -202,7 +254,7 @@ static void emulate_intc_eeic_access(struct emul_access* acc)
     if (vm_has_interrupt(vm, int_id)) {
         if (emul_arch_is_bwop(&acc->arch)) {
             volatile uint8_t* byte_addr = ((volatile uint8_t*)tgt_reg) + addr_off;
-            *byte_addr = emul_arch_bwop_emul_acc(&acc->arch, *byte_addr);
+            emul_arch_bwop_emul_acc(&acc->arch, byte_addr);
         } else if (acc->write) {
             unsigned long val = vcpu_readreg(vcpu, acc->reg);
             *tgt_reg = ((val & mask) << (addr_off * 8)) | (*tgt_reg & ~(mask << (addr_off * 8)));
@@ -216,8 +268,8 @@ static void emulate_intc_eeic_access(struct emul_access* acc)
 
             vcpu_writereg(vcpu, acc->reg, val);
         }
-    } else if (!acc->write) {
-        vcpu_writereg(vcpu, acc->reg, 0);
+    } else {
+        emul_arch_ignore_access(acc);
     }
 }
 
@@ -234,18 +286,18 @@ static bool vintc2_emul_handler(struct emul_access* acc)
                 emulate_intc_imr_access(acc);
                 break;
             case INTC2_EIBD_OFFSET:
+            case INTC2_EIBD_OFFSET_2:
                 emulate_intc_eibd_access(acc);
                 break;
             case INTC2_EEIC_OFFSET:
+            case INTC2_EEIC_OFFSET_2:
                 emulate_intc_eeic_access(acc);
                 break;
             default:
                 return false;
         }
     } else {
-        if (!acc->write) {
-            vcpu_writereg(cpu()->vcpu, acc->reg, 0);
-        }
+        emul_arch_ignore_access(acc);
     }
 
     return true;
