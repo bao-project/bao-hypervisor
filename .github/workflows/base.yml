@@ -16,15 +16,15 @@ jobs:
           submodules: recursive
           fetch-depth: 0
       - if: ${{ github.event_name == 'pull_request' }}
-        uses: ./.github/actions/bao-container-run
+        uses: ./ci/.github/actions/container-run
         with:
           run: make gitlint GITLINT_BASE=${{ github.event.pull_request.base.sha }}
       - if: ${{ github.event_name == 'push' }}
-        uses: ./.github/actions/bao-container-run
+        uses: ./ci/.github/actions/container-run
         with:
           run: make gitlint GITLINT_BASE=${{ github.event.before }}
       - if: ${{ github.event_name == 'workflow_dispatch' }}
-        uses: ./.github/actions/bao-container-run
+        uses: ./ci/.github/actions/container-run
         with:
           run: make gitlint GITLINT_BASE=HEAD
 
@@ -35,6 +35,6 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
-      - uses: ./.github/actions/bao-container-run
+      - uses: ./ci/.github/actions/container-run
         with:
           run: make license-check

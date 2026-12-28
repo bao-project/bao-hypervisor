@@ -454,6 +454,27 @@ all_c_files=$(all_c_src_files) $(all_c_hdr_files)
 $(call ci, license, "Apache-2.0", $(all_files))
 $(call ci, format, $(all_c_files))
 
+# What a change has to be built on (make plan, build-affected; see ci/ci.mk).
+# The fallbacks place the files no platform builds by default, such as an
+# interrupt controller that is an option. The variants name the base
+# platforms, built in each combination on every change that touches them.
+plan_build_args:=CONFIG=null
+
+$(call ci, plan, \
+	--platforms $(notdir $(patsubst %/platform.mk,%,$(wildcard $(platforms_dir)/*/platform.mk))) \
+	--fallback 'src/arch/{arch}/**=build' \
+	--fallback 'scripts/arch/{arch}/**=build' \
+	--fallback 'src/platform/{platform}/**=build' \
+	--fallback 'src/platform/drivers/**=none' \
+	--fallback 'configs/**=none' \
+	--variants 'fvp-a fvp-a-aarch32: GIC_VERSION=GICV2|GICV3 CROSS_COMPILE=|clang' \
+	--variants 'fvp-r fvp-r-aarch32: GIC_VERSION=GICV2|GICV3 CROSS_COMPILE=|clang' \
+	--variants 'agilex5: GIC_VERSION=GICV3 CROSS_COMPILE=|clang' \
+	--variants 'qemu-riscv64-virt qemu-riscv32-virt: \
+		IRQC=PLIC|APLIC|AIA IPIC=IPIC_SBI|IPIC_ACLINT CROSS_COMPILE=|clang' \
+	--variants 'tc4dx: CROSS_COMPILE=tricore-elf-' \
+	--variants 'rh850-u2a16:')
+
 .PHONY: ci
 ci: license-check format-check
 
