@@ -48,7 +48,7 @@ void cpu_init(cpuid_t cpu_id)
     cpu_sync_barrier(&cpu_glb_sync);
 }
 
-void cpu_send_msg(cpuid_t trgtcpu, struct cpu_msg* msg)
+bool cpu_send_msg(cpuid_t trgtcpu, struct cpu_msg* msg)
 {
     struct cpuif* trgt_if = cpu_if(trgtcpu);
     bool ok = trgt_if != NULL && circular_queue_push(&trgt_if->msgs, msg);
@@ -58,6 +58,7 @@ void cpu_send_msg(cpuid_t trgtcpu, struct cpu_msg* msg)
     } else {
         WARNING("Can't add message to target cpu (%lu) interface\n", trgtcpu);
     }
+    return ok;
 }
 
 bool cpu_get_msg(struct cpu_msg* msg)

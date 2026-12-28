@@ -5,7 +5,6 @@
 
 #include <arch/psci.h>
 #include <arch/sysregs.h>
-#include <fences.h>
 #include <vm.h>
 #include <cpu.h>
 #include <mem.h>
@@ -99,38 +98,44 @@ static int32_t psci_cpu_off_handler(void)
 static int32_t psci_cpu_on_handler(unsigned long target_cpu, unsigned long entrypoint,
     unsigned long context_id)
 {
-    int32_t ret;
+    int32_t ret = PSCI_E_SUCCESS;
     struct vm* vm = cpu()->vcpu->vm;
     struct vcpu* target_vcpu = vm_get_vcpu_by_mpidr(vm, target_cpu);
 
-    if (target_vcpu != NULL) {
-        bool already_on = true;
-        spin_lock(&target_vcpu->arch.psci_ctx.lock);
-        if (target_vcpu->arch.psci_ctx.state == PSCI_OFF) {
-            target_vcpu->arch.psci_ctx.state = PSCI_ON_PENDING;
-            target_vcpu->arch.psci_ctx.entrypoint = entrypoint;
-            target_vcpu->arch.psci_ctx.context_id = context_id;
-            fence_sync_write();
-            already_on = false;
-        }
-        spin_unlock(&target_vcpu->arch.psci_ctx.lock);
-
-        if (already_on) {
-            return PSCI_E_ALREADY_ON;
-        }
-
-        cpuid_t pcpuid = vm_translate_to_pcpuid(vm, target_vcpu->id);
-        if (pcpuid == INVALID_CPUID) {
-            ret = PSCI_E_INVALID_PARAMS;
-        } else {
-            struct cpu_msg msg = { (uint32_t)PSCI_CPUMSG_ID, PSCI_MSG_ON, 0 };
-            cpu_send_msg(pcpuid, &msg);
-            ret = PSCI_E_SUCCESS;
-        }
-
-    } else {
-        ret = PSCI_E_INVALID_PARAMS;
+    if (target_vcpu == NULL) {
+        return PSCI_E_INVALID_PARAMS;
     }
+
+    cpuid_t pcpuid = vm_translate_to_pcpuid(vm, target_vcpu->id);
+    if (pcpuid == INVALID_CPUID) {
+        return PSCI_E_INVALID_PARAMS;
+    }
+
+    spin_lock(&target_vcpu->arch.psci_ctx.lock);
+    switch (target_vcpu->arch.psci_ctx.state) {
+        case PSCI_OFF: {
+            struct cpu_msg msg = { (uint32_t)PSCI_CPUMSG_ID, PSCI_MSG_ON, 0 };
+            if (cpu_send_msg(pcpuid, &msg)) {
+                /* Target acquires psci_ctx.lock in psci_wake_from_off() before reading state. */
+                target_vcpu->arch.psci_ctx.state = PSCI_ON_PENDING;
+                target_vcpu->arch.psci_ctx.entrypoint = entrypoint;
+                target_vcpu->arch.psci_ctx.context_id = context_id;
+            } else {
+                ret = PSCI_E_INTERN_FAIL;
+            }
+            break;
+        }
+        case PSCI_ON:
+            ret = PSCI_E_ALREADY_ON;
+            break;
+        case PSCI_ON_PENDING:
+            ret = PSCI_E_ON_PENDING;
+            break;
+        default:
+            ret = PSCI_E_INTERN_FAIL;
+            break;
+    }
+    spin_unlock(&target_vcpu->arch.psci_ctx.lock);
 
     return ret;
 }
@@ -153,11 +158,12 @@ static int32_t psci_affinity_info_handler(unsigned long target_affinity,
         return PSCI_E_INVALID_PARAMS;
     }
 
-    switch (target_vcpu->arch.psci_ctx.state) {
+    int32_t state = (int32_t)target_vcpu->arch.psci_ctx.state;
+    switch (state) {
         case PSCI_ON:
         case PSCI_OFF:
         case PSCI_ON_PENDING:
-            ret = (int32_t)target_vcpu->arch.psci_ctx.state;
+            ret = state;
             break;
         default:
             ret = PSCI_E_INTERN_FAIL;
