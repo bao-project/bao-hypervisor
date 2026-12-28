@@ -94,6 +94,16 @@ void gic_cpu_init()
     gicc_init();
 }
 
+void gic_cpu_disable(void)
+{
+    /* The ICC and ICH registers are only usable once gic_init() enables the sysreg interface. */
+    if ((sysreg_icc_sre_el2_read() & ICC_SRE_SRE_BIT) != 0U) {
+        sysreg_ich_hcr_el2_write(sysreg_ich_hcr_el2_read() & ~GICH_HCR_En_BIT);
+        sysreg_icc_igrpen1_el1_write(0);
+        ISB();
+    }
+}
+
 void gic_map_mmio()
 {
     gicd = (void*)mem_alloc_map_dev(&cpu()->as, SEC_HYP_GLOBAL, INVALID_VA,

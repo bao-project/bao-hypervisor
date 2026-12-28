@@ -67,6 +67,14 @@ void cpu_arch_standby(void)
     ERROR("returned from standby wake up\n");
 }
 
+_Noreturn void cpu_arch_halt(void)
+{
+    /* A pending interrupt or NMI ends WAIT, so wait again. */
+    while (true) {
+        __asm__ volatile("wait" ::: "memory");
+    }
+}
+
 /* The current GCC injects calls to abort() in some places, which
    results in undefined references.
    For this reason we define our own abort() for this architecture. */
