@@ -36,12 +36,14 @@ static inline void tlb_vm_inv_va(asid_t vmid, vaddr_t va)
         sysreg_vttbr_el2_write(((uint64_t)vmid << VTTBR_VMID_OFF) & VTTBR_VMID_MSK);
         DSB(ish);
         ISB();
+    } else {
+        DSB(ishst);
     }
 
     arm_tlbi_ipas2e1is(va);
+    DSB(ish);
 
     if (switch_vmid) {
-        DSB(ish);
         sysreg_vttbr_el2_write(((uint64_t)vmid << VTTBR_VMID_OFF) & VTTBR_VMID_MSK);
     }
 }
@@ -56,12 +58,14 @@ static inline void tlb_vm_inv_all(asid_t vmid)
         sysreg_vttbr_el2_write(((uint64_t)vmid << VTTBR_VMID_OFF) & VTTBR_VMID_MSK);
         DSB(ish);
         ISB();
+    } else {
+        DSB(ishst);
     }
 
     arm_tlbi_vmalls12e1is();
+    DSB(ish);
 
     if (switch_vmid) {
-        DSB(ish);
         sysreg_vttbr_el2_write(vttbr);
     }
 }

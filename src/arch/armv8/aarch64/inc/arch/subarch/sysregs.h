@@ -127,37 +127,37 @@ SYSREG_GEN_ACCESSORS(ich_lr15_el2)
 
 static inline void arm_dc_civac(vaddr_t cache_addr)
 {
-    __asm__ volatile("dc civac, %0\n\t" ::"r"(cache_addr));
+    __asm__ volatile("dc civac, %0\n\t" ::"r"(cache_addr) : "memory");
 }
 
 static inline void arm_at_s1e2w(vaddr_t vaddr)
 {
-    __asm__ volatile("at s1e2w, %0" ::"r"(vaddr));
+    __asm__ volatile("at s1e2w, %0" ::"r"(vaddr) : "memory");
 }
 
 static inline void arm_at_s12e1w(vaddr_t vaddr)
 {
-    __asm__ volatile("at s12e1w, %0" ::"r"(vaddr));
+    __asm__ volatile("at s12e1w, %0" ::"r"(vaddr) : "memory");
 }
 
 static inline void arm_tlbi_alle2is(void)
 {
-    __asm__ volatile("tlbi alle2is");
+    __asm__ volatile("tlbi alle2is" ::: "memory");
 }
 
 static inline void arm_tlbi_vmalls12e1is(void)
 {
-    __asm__ volatile("tlbi vmalls12e1is");
+    __asm__ volatile("tlbi vmalls12e1is" ::: "memory");
 }
 
 static inline void arm_tlbi_vae2is(vaddr_t vaddr)
 {
-    __asm__ volatile("tlbi vae2is, %0" ::"r"(vaddr >> 12));
+    __asm__ volatile("tlbi vae2is, %0" ::"r"(vaddr >> 12) : "memory");
 }
 
 static inline void arm_tlbi_ipas2e1is(vaddr_t vaddr)
 {
-    __asm__ volatile("tlbi ipas2e1is, %0" ::"r"(vaddr >> 12));
+    __asm__ volatile("tlbi ipas2e1is, %0" ::"r"(vaddr >> 12) : "memory");
 }
 
 #endif /* |__ASSEMBLER__ */
