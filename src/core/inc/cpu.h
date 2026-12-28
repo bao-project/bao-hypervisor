@@ -45,7 +45,11 @@ struct cpuif {
 struct vcpu;
 
 struct cpu {
+    uint8_t stack[STACK_SIZE] __attribute__((aligned(PAGE_SIZE)));
+
     cpuid_t id;
+
+    uint32_t hyp_trap_depth;
 
     bool handling_msgs;
 
@@ -56,8 +60,6 @@ struct cpu {
     struct cpu_arch arch;
 
     struct cpuif* interface;
-
-    uint8_t stack[STACK_SIZE] __attribute__((aligned(PAGE_SIZE)));
 
 } __attribute__((aligned(PAGE_SIZE)));
 
@@ -80,6 +82,8 @@ struct cpu_synctoken {
 };
 
 extern struct cpu_synctoken cpu_glb_sync;
+
+_Noreturn void cpu_nested_hyp_trap(unsigned long pc, unsigned long cause);
 
 void cpu_init(cpuid_t cpu_id);
 void cpu_send_msg(cpuid_t cpu, struct cpu_msg* msg);

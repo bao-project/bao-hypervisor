@@ -114,6 +114,8 @@ FUNC(_reset_handler)
      * Setup stvec early. In case of we cause an exception in this boot code we end up at a known
      * place.
      */
+    /* Clear sscratch before installing stvec so pre-vcpu traps park instead of faulting. */
+    csrw    sscratch, zero
     la      t0, _hyp_trap_vector
     and     t0, t0, ~STVEC_MODE_MSK
     or      t0, t0, STVEC_MODE_DIRECT

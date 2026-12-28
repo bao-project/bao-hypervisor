@@ -3,19 +3,89 @@
  * Copyright (c) Bao Project and Contributors. All rights reserved.
  */
 
-#include <arch/bao.h>
+#include <bao.h>
 #include <arch/sysregs.h>
 #include <asm_defs.h>
 
-#define ENTRY_SIZE   (0x80)
+#define ENTRY_SIZE (0x80)
+
+#if (CPU_STACK_SIZE <= HYP_TRAP_STACK_HEADROOM) || ((HYP_TRAP_STACK_HEADROOM % SP_ALIGNMENT) != 0)
+#error "HYP_TRAP_STACK_HEADROOM must be SP_ALIGNMENT-aligned and smaller than CPU_STACK_SIZE"
+#endif
 
 .text 
 
 .macro SAVE_HYP_GPRS
 
-    sub sp, sp, 32*8
+    /*
+     * Only entered on strictly non-returning fatal hypervisor aborts, so sp_el0 and tpidr_el0
+     * can temporarily hold x0 and x1 while validating CPU state and sp.
+     */
+    msr sp_el0, x0
+    msr tpidr_el0, x1
 
-    stp x0, x1,   [sp, #(8*0)]
+    mrs x0, tpidr_el2
+    cbz x0, hyp_trap_park
+
+#ifdef MEM_PROT_MMU
+    /*
+     * In boot.S / warm_boot, tpidr_el2 is loaded with virtual BAO_CPU_BASE before SCTLR_EL2.M is
+     * enabled. Park immediately if the MMU is still off so we never dereference a VA as a PA.
+     */
+    mrs x1, sctlr_el2
+    tbz x1, #0, hyp_trap_park
+#endif /* MEM_PROT_MMU */
+
+#ifdef MEM_PROT_MPU
+    /*
+     * struct cpu (SEC_HYP_PRIVATE) is always locked in PRENR_EL2, but console UART MMIO
+     * (SEC_HYP_GLOBAL) is not. Restore the hypervisor MPU mask in case the fault occurred while
+     * guest MPU regions were active in vcpu_arch_entry / VM_EXIT.
+     */
+    ldr x1, [x0, #CPU_ARCH_PROFILE_MPU_MASK_OFF]
+    msr prenr_el2, x1
+    isb
+#endif /* MEM_PROT_MPU */
+
+    /* Track per-CPU hypervisor trap depth: 0 -> 1 (first), 1 -> 2 (nested), >= 2 (park). */
+    ldr w1, [x0, #CPU_HYP_TRAP_DEPTH_OFF]
+    cmp w1, #1
+    b.hi hyp_trap_park
+    add w1, w1, #1
+    str w1, [x0, #CPU_HYP_TRAP_DEPTH_OFF]
+    cmp w1, #1
+    b.ne hyp_trap_nested
+
+    /*
+     * Keep the interrupted sp only when it is aligned and lies within
+     * [stack_base + HYP_TRAP_STACK_HEADROOM, stack_top]; otherwise reset to stack_top.
+     */
+    mov x1, sp
+    tst x1, #(SP_ALIGNMENT - 1)
+    b.ne 1f
+
+    ldr x1, =(CPU_STACK_OFF + HYP_TRAP_STACK_HEADROOM)
+    add x0, x0, x1
+    mov x1, sp
+    sub x1, x1, x0
+    ldr x0, =(CPU_STACK_SIZE - HYP_TRAP_STACK_HEADROOM)
+    cmp x1, x0
+    b.ls 2f
+
+1:
+    mrs x0, tpidr_el2
+    ldr x1, =(CPU_STACK_OFF + CPU_STACK_SIZE)
+    add x0, x0, x1
+    mov x1, sp
+    mov sp, x0
+    b 3f
+
+2:
+    mov x1, sp
+
+3:
+    sub sp, sp, #(32*8)
+
     stp x2, x3,   [sp, #(8*2)]
     stp x4, x5,   [sp, #(8*4)]
     stp x6, x7,   [sp, #(8*6)]
@@ -30,8 +100,10 @@
     stp x24, x25, [sp, #(8*24)]
     stp x26, x27, [sp, #(8*26)]
     stp x28, x29, [sp, #(8*28)]
-    add x0, sp, #(32*8)
-    stp x30, x0,  [sp, #(8*30)]
+    stp x30, x1,  [sp, #(8*30)]
+    mrs x0, sp_el0
+    mrs x1, tpidr_el0
+    stp x0, x1,   [sp, #(8*0)]
 
 .endm
 
@@ -142,28 +214,16 @@ curr_el_sp0_serror:
  */  
 .balign ENTRY_SIZE  
 curr_el_spx_sync:
-    SAVE_HYP_GPRS
-    mov x0, sp
-    bl	aborts_internal_handler        
-    b	.
+    b hyp_internal_abort_entry
 .balign ENTRY_SIZE
 curr_el_spx_irq:
-    SAVE_HYP_GPRS
-    mov x0, sp
-    bl	aborts_internal_irq_handler
-    b	.
+    b hyp_internal_irq_entry
 .balign ENTRY_SIZE
 curr_el_spx_fiq:
-    SAVE_HYP_GPRS
-    mov x0, sp
-    bl	aborts_internal_irq_handler
-    b	.
+    b hyp_internal_irq_entry
 .balign ENTRY_SIZE
 curr_el_spx_serror:
-    SAVE_HYP_GPRS
-    mov x0, sp
-    bl	aborts_internal_handler       
-    b	.         
+    b hyp_internal_abort_entry
 
 /* 
  * Lower EL using AArch64
@@ -202,4 +262,33 @@ lower_el_aarch32_fiq:
 lower_el_aarch32_serror: 
     b	.
 
-.balign ENTRY_SIZE          
+.balign ENTRY_SIZE
+
+hyp_internal_abort_entry:
+    SAVE_HYP_GPRS
+    mov x0, sp
+    bl aborts_internal_handler
+    b hyp_trap_park
+
+hyp_internal_irq_entry:
+    SAVE_HYP_GPRS
+    mov x0, sp
+    bl aborts_internal_irq_handler
+    b hyp_trap_park
+
+/*
+ * Intentionally resets sp to stack_top for fail-stop nested panic reporting; first-trap stack
+ * frames near stack_top may be overwritten because cpu_nested_hyp_trap() does not return or read
+ * them.
+ */
+hyp_trap_nested:
+    ldr x1, =(CPU_STACK_OFF + CPU_STACK_SIZE)
+    add x0, x0, x1
+    mov sp, x0
+    mrs x0, elr_el2
+    mrs x1, esr_el2
+    bl cpu_nested_hyp_trap
+
+hyp_trap_park:
+    wfi
+    b hyp_trap_park

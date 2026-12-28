@@ -15,7 +15,7 @@
 #include <util.h>
 
 static volatile bao_uart_t* uart;
-static bool console_ready = false;
+static volatile bool console_ready = false;
 static spinlock_t console_lock = SPINLOCK_INITVAL;
 
 void console_init(void)
@@ -32,6 +32,7 @@ void console_init(void)
 
         uart_init(uart);
         uart_enable(uart);
+        fence_sync_write();
 
         console_ready = true;
     }
@@ -39,16 +40,36 @@ void console_init(void)
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
 }
 
-void console_write(const char* buf, size_t n)
+static void console_write_raw(const char* buf, size_t n)
 {
-    while (!console_ready)
-        ;
     for (size_t i = 0; i < n; i++) {
         if (buf[i] == '\n') {
             uart_putc(uart, '\r');
         }
         uart_putc(uart, (int8_t)buf[i]);
     }
+}
+
+void console_write(const char* buf, size_t n)
+{
+    while (!console_ready)
+        ;
+    fence_sync_read();
+    console_write_raw(buf, n);
+}
+
+/**
+ * Best-effort unlocked console write for fatal nested hypervisor traps. Bypasses console_lock and
+ * returns immediately if the console is not yet initialized; still relies on the underlying UART
+ * or firmware console being operational.
+ */
+void console_write_emergency(const char* buf, size_t n)
+{
+    if (!console_ready) {
+        return;
+    }
+    fence_sync_read();
+    console_write_raw(buf, n);
 }
 
 #define PRINTF_BUFFER_LEN (256)

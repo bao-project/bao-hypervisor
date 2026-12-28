@@ -25,9 +25,68 @@ _Noreturn void cpu_panic(void)
     while (true) { }
 }
 
+static size_t nested_append_str(char* dst, size_t pos, const char* str)
+{
+    while (*str != '\0') {
+        dst[pos++] = *str++;
+    }
+    return pos;
+}
+
+static size_t nested_append_hex(char* dst, size_t pos, unsigned long val)
+{
+    static const char hex[] = "0123456789abcdef";
+    char digits[sizeof(unsigned long) * 2];
+    size_t dlen = 0;
+
+    dst[pos++] = '0';
+    dst[pos++] = 'x';
+    do {
+        digits[dlen++] = hex[val & 0xfUL];
+        val >>= 4;
+    } while (val != 0UL);
+    while (dlen > 0) {
+        dst[pos++] = digits[--dlen];
+    }
+    return pos;
+}
+
+/**
+ * Entered on a nested hypervisor trap after the per-CPU trap depth exceeded 1. Avoids console_lock,
+ * vsnprintk() and cpu_panic() so that a fault inside the abort dump or console path still prints a
+ * minimal diagnostic and parks without looping.
+ */
+_Noreturn void cpu_nested_hyp_trap(unsigned long pc, unsigned long cause)
+{
+    char msg[128];
+    char digits[20];
+    cpuid_t id = cpu()->id;
+    size_t pos = 0;
+    size_t dlen = 0;
+
+    pos = nested_append_str(msg, pos, "BAO ERROR: cpu");
+    do {
+        digits[dlen++] = (char)('0' + (id % 10UL));
+        id /= 10UL;
+    } while (id != 0UL);
+    while (dlen > 0) {
+        msg[pos++] = digits[--dlen];
+    }
+    pos = nested_append_str(msg, pos, " nested hypervisor trap (pc=");
+    pos = nested_append_hex(msg, pos, pc);
+    pos = nested_append_str(msg, pos, ", cause=");
+    pos = nested_append_hex(msg, pos, cause);
+    pos = nested_append_str(msg, pos, ") - PANIC\n");
+
+    console_write_emergency(msg, pos);
+
+    while (true) { }
+}
+
 void cpu_init(cpuid_t cpu_id)
 {
     cpu()->id = cpu_id;
+    cpu()->hyp_trap_depth = 0;
     cpu()->handling_msgs = false;
     cpu()->interface = cpu_if(cpu()->id);
 

@@ -241,6 +241,7 @@ _enter_vas:
 psci_boot_entry:
 warm_boot:
 
+	msr	tpidr_el2, xzr
 	adr	x3, _hyp_vector_table
 	msr	VBAR_EL2, x3
 

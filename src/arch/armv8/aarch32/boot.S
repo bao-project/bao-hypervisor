@@ -89,9 +89,11 @@ _reset_handler:
     add r0, r0, r7
 
     /*
-     * Install vector table physical address early, in case exception occurs during this
-     * initialization.
+     * Clear HTPIDR before installing the early vector table so an early boot trap sees a known
+     * zero CPU pointer instead of an architecturally UNKNOWN reset value.
      */
+    mov r3, #0
+    mcr p15, 4, r3, c13, c0, 2 // clear HTPIDR
     get_phys_addr r3, r4, _hyp_vector_table
     mcr p15, 4, r3, c12, c0, 0 // write HVBAR
 

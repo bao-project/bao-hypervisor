@@ -8,6 +8,13 @@
 
 #include <arch/bao.h>
 
+/*
+ * Minimum free stack headroom required to keep an interrupted hypervisor sp instead of resetting
+ * to the top of the CPU stack. Covers the largest entry register frame (AArch64: 256 B) plus the
+ * full abort dump, console_printk/vsnprintk and backtrace chain even in -O0 frame-pointer builds.
+ */
+#define HYP_TRAP_STACK_HEADROOM (1536)
+
 #ifndef __ASSEMBLER__
 
 #include <types.h>
