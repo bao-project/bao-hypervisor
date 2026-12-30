@@ -135,9 +135,10 @@ static void decode_access(struct emul_access* acc, unsigned long addr)
 
     acc->addr = addr;
     acc->width = ds_to_width(ds);
+    acc->reg_width = sizeof(unsigned long);
     acc->write = rw ? true : false;
     acc->reg = reg;
-    acc->sign_ext = ~u;
+    acc->sign_ext = (u == 0U);
     acc->arch.bwop = bwop;
     acc->arch.bit = bit;
 }

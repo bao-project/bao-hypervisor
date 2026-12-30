@@ -7,6 +7,7 @@
 #define __EMUL_H__
 
 #include <bao.h>
+#include <bit.h>
 #include <list.h>
 #include <arch/emul.h>
 
@@ -36,5 +37,23 @@ struct emul_reg {
     vaddr_t addr;
     emul_handler_t handler;
 };
+
+static inline unsigned long emul_truncate(unsigned long val, size_t width)
+{
+    return (width < sizeof(val)) ? bit_extract(val, 0, width * 8) : val;
+}
+
+/* Extend the low width bytes of val to reg_width bytes, and zero the bytes above. */
+static inline unsigned long emul_extend_load(unsigned long val, size_t width, size_t reg_width,
+    bool sign_ext)
+{
+    unsigned long ext_val = emul_truncate(val, width);
+
+    if (sign_ext && (width < sizeof(val)) && (bit_get(ext_val, (width * 8) - 1) != 0)) {
+        ext_val |= ~BIT_MASK(0, width * 8);
+    }
+
+    return emul_truncate(ext_val, reg_width);
+}
 
 #endif /* __EMUL_H__ */
