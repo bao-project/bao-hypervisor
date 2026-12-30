@@ -44,6 +44,7 @@ platforms is presented below:
 - [x] NVIDIA Jetson TX2
 - [x] 96Boards HiKey 960
 - [x] Raspberry Pi 4
+- [x] Raspberry Pi 5
 - [x] QEMU virt
 - [x] Arm Fixed Virtual Platforms
 - [x] Toradex Verdin iMX8M Plus (w/ Dahlia Carrier Board)

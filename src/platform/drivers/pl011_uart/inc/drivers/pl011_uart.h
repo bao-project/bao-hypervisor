@@ -28,7 +28,9 @@
 
 #define NUM_UART                6
 
+#ifndef UART_CLK
 #define UART_CLK                19200000
+#endif
 #define UART_BAUD_RATE          115200
 
 /* UART Data Register */
