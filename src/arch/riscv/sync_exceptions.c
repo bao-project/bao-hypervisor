@@ -125,6 +125,15 @@ static size_t guest_page_fault_handler(void)
          */
 
         if (handler(&emul)) {
+            /**
+             * Loaded values are written by handlers without sign extension. A Remote I/O
+             * read only completes later, and applies sign extension then.
+             */
+            if (!emul.write) {
+                unsigned long val = vcpu_readreg(cpu()->vcpu, emul.reg);
+                vcpu_writereg(cpu()->vcpu, emul.reg,
+                    emul_extend_load(val, emul.width, emul.reg_width, emul.sign_ext));
+            }
             return ins_size;
         } else {
             ERROR("emulation handler failed (0x%lx at 0x%lx)\n", (unsigned long)addr,
