@@ -43,6 +43,15 @@ static void aborts_data_lower(unsigned long iss, unsigned long far, unsigned lon
         // TODO: check if the access is aligned. If not, inject an exception in the vm
 
         if (handler(&emul)) {
+            /**
+             * Loaded values are written by handlers without sign extension. A Remote I/O
+             * read only completes later, and applies sign extension then.
+             */
+            if (!emul.write) {
+                unsigned long val = vcpu_readreg(cpu()->vcpu, emul.reg);
+                vcpu_writereg(cpu()->vcpu, emul.reg,
+                    emul_extend_load(val, emul.width, emul.reg_width, emul.sign_ext));
+            }
             unsigned long pc_step = 2 + (2 * il);
             vcpu_writepc(cpu()->vcpu, vcpu_readpc(cpu()->vcpu) + pc_step);
         } else {
