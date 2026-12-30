@@ -23,8 +23,6 @@ void cache_arch_enumerate(struct cache* dscrp)
 
     uint64_t clidr = 0;
     uint64_t temp = 0;
-    bool first_unified = false;
-
     dscrp->lvls = 0;
 
     clidr = sysreg_clidr_el1_read();
@@ -59,8 +57,8 @@ void cache_arch_enumerate(struct cache* dscrp)
         unsigned long ctr = 0;
         csselr = bit_insert(csselr, lvl, CSSELR_LVL_OFF, CSSELR_LVL_LEN);
 
-        if (dscrp->type[lvl] == UNIFIED && first_unified == false) {
-            first_unified = true;
+        /* Use the outermost unified cache as the last-level cache for coloring. */
+        if (dscrp->type[lvl] == UNIFIED) {
             dscrp->min_shared_lvl = lvl;
         }
 
