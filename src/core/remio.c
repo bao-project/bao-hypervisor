@@ -167,7 +167,8 @@ static bool remio_create_request(struct remio_device* device, struct emul_access
     if (acc->write) {
         long unsigned int value = vcpu_readreg(cpu()->vcpu, acc->reg);
         request->op = REMIO_HYP_WRITE;
-        request->value = value;
+        /** Bits above the access width are ignored */
+        request->value = emul_truncate(value, acc->width);
     } else {
         request->op = REMIO_HYP_READ;
         request->value = 0;
