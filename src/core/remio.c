@@ -79,6 +79,8 @@ struct remio_request {
     remio_bind_key_t bind_key;  /**< Remote I/O bind key associated with the request */
     vaddr_t addr;               /**< Address of the accessed MMIO Register */
     unsigned long access_width; /**< Access width */
+    size_t reg_width;           /**< Width of the register used for MMIO access */
+    bool sign_ext;              /**< Sign-extended flag */
     unsigned long op;           /**< MMIO operation type (read or write) */
     unsigned long value;        /**< Value to be written or read */
     unsigned long reg;          /**< vCPU resgiter used during the MMIO access */
@@ -156,6 +158,8 @@ static bool remio_create_request(struct remio_device* device, struct emul_access
     request->addr = acc->addr;
     request->reg = acc->reg;
     request->access_width = acc->width;
+    request->reg_width = acc->reg_width;
+    request->sign_ext = acc->sign_ext;
     request->state = REMIO_STATE_PENDING;
     request->cpu_id = cpu()->id;
     request->bind_key = device->bind_key;
@@ -537,7 +541,9 @@ static bool remio_cpu_post_work(uint32_t event, uint8_t remio_bind_key, uint8_t 
 
     switch (event) {
         case REMIO_CPU_MSG_READ:
-            vcpu_writereg(cpu()->vcpu, request->reg, request->value);
+            vcpu_writereg(cpu()->vcpu, request->reg,
+                emul_extend_load(request->value, request->access_width, request->reg_width,
+                    request->sign_ext));
             break;
         default:
             break;
